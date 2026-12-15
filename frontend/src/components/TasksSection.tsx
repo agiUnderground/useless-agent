@@ -127,6 +127,18 @@ const TasksSection: React.FC<TasksSectionProps> = ({
         restoring = false;
       });
     }
+    if (savedScroll === undefined) {
+      // No saved position (page reload, or first visit in this page session):
+      // show the newest tasks, i.e. the bottom of the list. Tasks that arrive
+      // later from the session server are covered by the new-task scroll below.
+      const toBottom = () => {
+        if (tasksContainerRef.current) {
+          tasksContainerRef.current.scrollTop = tasksContainerRef.current.scrollHeight;
+        }
+      };
+      toBottom();
+      rafId = requestAnimationFrame(toBottom);
+    }
 
     const saveScroll = () => {
       if (restoring) return;
