@@ -3,6 +3,12 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    # Use public resolvers instead of the host's flaky chain
+    # (systemd-resolved -> libvirt 192.168.122.1), which intermittently returns
+    # SERVFAIL and failed whole LLM tasks ("server misbehaving").
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     environment:
       - PROVIDER=${PROVIDER:-}
       - API_KEY=${API_KEY:-}
