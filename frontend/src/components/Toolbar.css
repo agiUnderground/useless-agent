@@ -680,18 +680,19 @@ fieldset legend {
   outline-offset: 1px;
 }
 
+/* EXPERIMENT (uncommitted): dark action buttons */
 #setTargetIP,
 #llmSendButton {
-  background: var(--shell-action, #c9cfd7);
-  border-color: var(--shell-action, #c9cfd7);
-  color: #0b0d10;
+  background: #0b0d10;
+  border-color: #3a404b;
+  color: #e7e9ec;
   font-weight: 600;
 }
 
 #setTargetIP:hover,
 #llmSendButton:hover {
-  background: var(--shell-action-hover, #d9dee5);
-  border-color: var(--shell-action-hover, #d9dee5);
+  background: #15181c;
+  border-color: #4a515c;
 }
 
 #llmSendButton:disabled {
@@ -757,9 +758,10 @@ fieldset legend {
 }
 
 #llmSendButton {
-  height: 42px;
-  font-size: 13px;
-  letter-spacing: 0.01em;
+  height: 54px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 /* Task state: a neutral card with a state chip in the header. Mint = running,
