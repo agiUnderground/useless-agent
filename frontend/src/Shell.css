@@ -1,12 +1,12 @@
 /* App Shell — two rails of one instrument panel.
    The left rail says where you are, the second rail says what is here. Both are
-   the same material on the same grid: a 56px header line and a 56px footer line
-   run straight across both rails, and 36px rows start at the same y in each.
-   Amber is the only signal: it marks "you are here" and "running". */
+   the same grid: a 56px header line and a 56px footer line run straight across
+   both rails. The rail carries icons only; the panel carries the words. Amber is
+   the only signal: it marks "you are here" and "running". */
 
 :root {
   --shell-bg-canvas: #0e0e10;
-  --shell-bg-nav: #121214;
+  --shell-bg-rail: #0e0e10;
   --shell-bg-sidebar: #151517;
   --shell-bg-surface: #1b1b1e;
   --shell-bg-elevated: #202024;
@@ -43,14 +43,16 @@
 }
 
 /* ==========================================================================
-   Left rail: brand, primary navigation, account (200px)
+   Left rail (56px): brand, icon navigation, account. The rail carries icons
+   only — the words live in the panel header — so it is exactly as wide as an
+   icon and gives the rest of the width to the work.
    ========================================================================== */
 
 .shell-nav {
-  width: 200px;
-  min-width: 200px;
+  width: 56px;
+  min-width: 56px;
   height: 100vh;
-  background: var(--shell-bg-nav);
+  background: var(--shell-bg-rail);
   border-right: 1px solid var(--shell-border-subtle);
   display: flex;
   flex-direction: column;
@@ -61,63 +63,67 @@
 
 .shell-brand {
   height: var(--shell-header-height);
-  padding: 0 var(--shell-gutter);
   border-bottom: 1px solid var(--shell-border-subtle);
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
   box-sizing: border-box;
   flex-shrink: 0;
 }
 
 .shell-brand-mark {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
   background: var(--shell-gold);
   flex-shrink: 0;
 }
 
-.shell-brand-name {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--shell-text-primary);
-  line-height: 1;
+/* Text that belongs to the accessibility tree, not to the rail. */
+.shell-brand-name,
+.shell-nav-label,
+.shell-nav-count,
+.shell-username {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .shell-nav-items {
   flex: 1;
-  padding: var(--shell-gutter);
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
 }
 
 .shell-nav-btn {
   position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: var(--shell-row-height);
-  padding: 0 10px;
+  justify-content: center;
   background: transparent;
   border: none;
-  border-radius: var(--shell-radius);
-  color: var(--shell-text-secondary);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  font-weight: 500;
+  border-radius: 8px;
+  color: var(--shell-text-muted);
   cursor: pointer;
-  text-align: left;
   box-sizing: border-box;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .shell-nav-btn:hover {
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--shell-text-primary);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--shell-text-secondary);
 }
 
 .shell-nav-btn:focus-visible,
@@ -130,81 +136,47 @@
 }
 
 .shell-nav-btn.active {
-  background: var(--shell-bg-surface);
-  color: var(--shell-text-primary);
+  background: var(--shell-bg-elevated);
+  color: var(--shell-gold);
 }
 
-.shell-nav-btn.active::before,
-.workspace-item.active::before {
+/* "You are here" marker: flush with the rail's left edge. */
+.shell-nav-btn.active::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
+  left: -8px;
+  top: 10px;
+  bottom: 10px;
   width: 2px;
   border-radius: 0 2px 2px 0;
   background: var(--shell-gold);
 }
 
 .shell-nav-icon {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  color: var(--shell-text-muted);
-  transition: color 0.14s ease;
-}
-
-.shell-nav-btn:hover .shell-nav-icon {
-  color: var(--shell-text-secondary);
-}
-
-.shell-nav-btn.active .shell-nav-icon {
-  color: var(--shell-gold);
-}
-
-.shell-nav-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.shell-nav-count {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--shell-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.shell-nav-btn.active .shell-nav-count {
-  color: var(--shell-text-secondary);
 }
 
 .shell-nav-footer {
+  position: relative;
   height: var(--shell-footer-height);
-  padding: 0 var(--shell-gutter);
   border-top: 1px solid var(--shell-border-subtle);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
   box-sizing: border-box;
   flex-shrink: 0;
 }
 
 .shell-user-info {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  flex: 1;
+  display: contents;
 }
 
 .shell-user-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--shell-radius);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--shell-bg-elevated);
   border: 1px solid var(--shell-border-default);
   color: var(--shell-gold);
@@ -217,34 +189,28 @@
   flex-shrink: 0;
 }
 
-.shell-username {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--shell-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* Sign-out sits in the rail just above the account block. */
 .shell-logout-btn {
-  width: 28px;
-  height: 28px;
+  position: absolute;
+  left: 8px;
+  bottom: calc(var(--shell-footer-height) + 4px);
+  width: 40px;
+  height: 40px;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   background: transparent;
-  border: 1px solid transparent;
+  border: none;
   color: var(--shell-text-muted);
-  border-radius: var(--shell-radius);
+  border-radius: 8px;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .shell-logout-btn:hover {
   background: var(--shell-danger-subtle);
   color: var(--shell-danger);
-  border-color: rgba(239, 68, 68, 0.28);
 }
 
 /* ==========================================================================

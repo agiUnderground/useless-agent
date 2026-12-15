@@ -607,6 +607,8 @@ const App: React.FC = () => {
           <button
             type="button"
             className={`shell-nav-btn ${activeNav === 'workspaces' ? 'active' : ''}`}
+            title="Workspaces"
+            aria-label={`Workspaces (${workspaces.length})`}
             onClick={() => {
               setActiveNav('workspaces');
               setIsExpanded(false);
@@ -625,6 +627,8 @@ const App: React.FC = () => {
           <button
             type="button"
             className={`shell-nav-btn ${activeNav === 'inventory' ? 'active' : ''}`}
+            title="Inventory"
+            aria-label={`Inventory (${inventory.length})`}
             onClick={() => {
               setActiveNav('inventory');
               setIsExpanded(false);
