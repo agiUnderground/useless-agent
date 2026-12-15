@@ -254,7 +254,7 @@ func SeedGraph() *Graph {
 	e(CApplicationsButton, CLabel, RelRequires, 0.7, map[string]any{"optional": true, "where": map[string]any{"glyphs": 5}})
 	e(CApplicationsButton, CIcon, RelHasPart, 0.6, map[string]any{"optional": true})
 	e(CApplicationsButton, "rel.left-end", RelLocated, 0.8, map[string]any{"of": CPanel})
-	e(CApplicationsButton, CMenu, RelExpect, 0.9, map[string]any{"after": CAbstractActClick, "minMs": 150, "maxMs": 2500, "spatial": "rel.below"})
+	e(CApplicationsButton, CMenu, RelExpect, 0.9, map[string]any{"after": CAbstractActClick, "minMs": 150, "maxMs": 4000, "spatial": "rel.below"})
 
 	// ---- Environment beliefs (fluid) ----------------------------------------
 	add(CCommonShape, "most common shape", "the geometric form most often seen on this desktop; learned from observation", KindEnv, prior(0.5), fpr(0.5), hidden())

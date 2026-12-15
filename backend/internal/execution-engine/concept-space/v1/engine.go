@@ -685,6 +685,10 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 				break
 			}
 		}
+		for _, e := range pending {
+			e.Polls++
+		}
+		r.ep.Frame = infoOf(obs)
 		r.emit(false)
 	}
 }
@@ -1013,6 +1017,17 @@ func (s *Space) Snapshot(ep *Episode) *Snapshot {
 	sort.SliceStable(snap.Beliefs, func(i, j int) bool {
 		return math.Abs(snap.Beliefs[i].P-snap.Beliefs[i].PBase) > math.Abs(snap.Beliefs[j].P-snap.Beliefs[j].PBase)
 	})
+	for _, list := range s.prototypes {
+		snap.Prototypes += len(list)
+	}
+	snap.Foci = []Focus{}
+	if sent := s.sentinel; sent != nil {
+		if latest := sent.Latest(); latest != nil {
+			cp := *latest
+			snap.Entropy = &cp
+		}
+		snap.Foci = sent.Foci()
+	}
 	return snap
 }
 
@@ -1020,7 +1035,7 @@ func (s *Space) Snapshot(ep *Episode) *Snapshot {
 func (s *Space) runsFor(proberID string) []ProberRun {
 	var out []ProberRun
 	for _, f := range s.frames {
-		for _, run := range f.runs {
+		for _, run := range f.Runs() {
 			if run.ProberID == proberID {
 				out = append(out, run)
 			}
