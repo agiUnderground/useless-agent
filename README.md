@@ -39,7 +39,7 @@ Currently supported llm providers:
 Currently supported models:
 * DeepSeek: `deepseek-flash`, `deepseek-v4-pro`
 * Z.AI: `glm-5.3`, `glm-5.3-flash` (free), `glm-5.3-flashx`, `glm-5.2`, `glm-4.7-flash`, `glm-4-flash` (free)
-* Google Gemini: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-argon`, `gemini-2.5-flash` (free)
+* Google Gemini: `gemini-4-hydrogen` (free), `gemini-3.8-flash` (free), `gemini-4-neon`, `gemini-4-carbon`
 * OpenAI: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`
 * Anthropic: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`
 * Qwen.AI: `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash` (free), `qwen3.7-plus`

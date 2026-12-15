@@ -78,9 +78,15 @@ type ModelInfo struct {
 
 // ThinkingLevelsForModel returns the supported thinking/reasoning levels (lowest to highest)
 // for a thinking model, or nil if the model is not a thinking model.
+//
+// The values are the OpenAI-compatible `reasoning_effort` values documented at
+// https://ai.google.dev/gemini-api/docs/thinking (Gemini), and each provider's own
+// documentation for the rest. Thinking cannot be turned off for Gemini 3/4 models.
 func ThinkingLevelsForModel(model string) []string {
 	switch model {
-	case "gemini-4-neon", "gemini-2.5-pro":
+	case "gemini-4-neon", "gemini-4-hydrogen":
+		return []string{"low", "medium", "high", "xhigh"}
+	case "gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro":
 		return []string{"low", "medium", "high"}
 	case "gemini-2.5-flash":
 		return []string{"none", "low", "medium", "high"}
@@ -142,9 +148,15 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 			FreeModels: []string{"glm-5.3-flash", "glm-4-flash"},
 		},
 		"gemini": {
+			// OpenAI-compatible endpoint (https://ai.google.dev/gemini-api/docs/openai).
+			// Free-tier models first (see https://ai.google.dev/gemini-api/docs/pricing):
+			// Gemini 4 Hydrogen and Gemini 3.8 Flash are the models with a free tier.
+			// gemini-2.5-flash / gemini-2.5-pro are deprecated and access to them is
+			// limited to projects that used them before, so they return 404 for new
+			// projects and are no longer part of the catalog.
 			BaseURL:    "https://generativelanguage.googleapis.com/v1beta/openai/",
-			Models:     []string{"gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"},
-			FreeModels: []string{"gemini-2.5-flash"},
+			Models:     []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"},
+			FreeModels: []string{"gemini-4-hydrogen", "gemini-3.8-flash"},
 		},
 		"openai": {
 			BaseURL: "https://api.openai.com/v1",

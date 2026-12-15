@@ -114,14 +114,23 @@ func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	storage.StartSessionLog(clientIP, sessionID)
 
-	// Resolve thinking level (default to lowest supported level for thinking models)
-	thinkingLevel := receivedMessage.ThinkingLevel
+	// Resolve thinking level. Only a level the model actually supports is sent:
+	// providers reject an unsupported reasoning_effort (e.g. "none" for Gemini 4,
+	// which cannot turn thinking off), so a stale/unknown level from the client
+	// falls back to the lowest supported level instead of failing the request.
+	thinkingLevel := ""
 	if levels := config.ThinkingLevelsForModel(modelName); len(levels) > 0 {
-		if thinkingLevel == "" {
-			thinkingLevel = levels[0]
+		thinkingLevel = levels[0]
+		requested := strings.TrimSpace(receivedMessage.ThinkingLevel)
+		for _, level := range levels {
+			if strings.EqualFold(requested, level) {
+				thinkingLevel = level
+				break
+			}
 		}
-	} else {
-		thinkingLevel = ""
+		if thinkingLevel != requested {
+			log.Printf("Thinking level %q is not supported by model %q; using %q", requested, modelName, thinkingLevel)
+		}
 	}
 
 	// Resolve the execution engine (default to the registered default engine).

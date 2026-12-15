@@ -23,8 +23,8 @@
     "gemini": {
       "apiKey": "",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/",
-      "models": ["gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"],
-      "freeModels": ["gemini-2.5-flash"]
+      "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"],
+      "freeModels": ["gemini-4-hydrogen", "gemini-3.8-flash"]
     },
     "openai": {
       "apiKey": "",
