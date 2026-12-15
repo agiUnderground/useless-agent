@@ -1,6 +1,14 @@
 package config
 
-import "testing"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 	rt.mu.Lock()
@@ -154,37 +162,72 @@ func TestStarterProvidersDoNotPinCatalogContents(t *testing.T) {
 	}
 }
 
-// Verifies the shipped OpenRouter catalog against the live public API and that
-// stale models are hidden. Skipped by -short.
-func TestOpenRouterLiveCatalog(t *testing.T) {
-	if testing.Short() {
-		t.Skip("network")
+// TestCatalogModelsAreLive is a development-time check (never run by the app):
+// it verifies the built-in catalog, and every model list in a config file, against
+// the providers' live GET /models endpoints. Opt in with UA_CHECK_LIVE_MODELS=1;
+// optionally point UA_CONFIG at a config.json to check its (keyed) providers too.
+//
+//	UA_CHECK_LIVE_MODELS=1 UA_CONFIG=../data/config.json go test -run TestCatalogModelsAreLive ./internal/config
+func TestCatalogModelsAreLive(t *testing.T) {
+	if os.Getenv("UA_CHECK_LIVE_MODELS") == "" {
+		t.Skip("set UA_CHECK_LIVE_MODELS=1 to verify catalogs against the live APIs")
 	}
-	rt.mu.Lock()
-	rt.liveCheck = true
-	rt.mu.Unlock()
-	defer func() {
-		rt.mu.Lock()
-		rt.liveCheck = false
-		rt.mu.Unlock()
-		liveCatalogs.Lock()
-		liveCatalogs.byProvider = map[string]*liveCatalog{}
-		liveCatalogs.Unlock()
-	}()
+	client := &http.Client{Timeout: 10 * time.Second}
+	listIDs := func(url, key string) (map[string]bool, error) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%s", resp.Status)
+		}
+		var body struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		ids := map[string]bool{}
+		for _, m := range body.Data {
+			ids[m.ID] = true
+		}
+		return ids, nil
+	}
 
-	catalog := defaultProviderCatalog()["openrouter"].Models
-	refreshLiveCatalogs()
-	for _, m := range catalog {
-		if liveModels("openrouter", []string{m})[0] != m {
-			t.Errorf("catalog model %q is not served by OpenRouter", m)
+	providers := map[string]ProviderCredentials{"openrouter": defaultProviderCatalog()["openrouter"]}
+	if path := os.Getenv("UA_CONFIG"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read config: %v", err)
+		}
+		var fc FileConfig
+		if err := json.Unmarshal(raw, &fc); err != nil {
+			t.Fatalf("parse config: %v", err)
+		}
+		for name, cfg := range fc.Providers {
+			if cfg.APIKey == "" || cfg.BaseURL == "" || len(cfg.Models) == 0 {
+				continue
+			}
+			providers[name] = cfg
 		}
 	}
-	got := liveModels("openrouter", append([]string{"google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free"}, catalog...))
-	if len(got) != len(catalog) {
-		t.Fatalf("stale models not hidden: %v", got)
-	}
-	// An unverifiable provider is returned unchanged.
-	if got := liveModels("unknown-provider", []string{"x"}); len(got) != 1 {
-		t.Fatalf("unverifiable provider must be returned unchanged: %v", got)
+	for name, p := range providers {
+		ids, err := listIDs(strings.TrimRight(p.BaseURL, "/")+"/models", p.APIKey)
+		if err != nil {
+			t.Logf("%s: could not verify (%v)", name, err)
+			continue
+		}
+		for _, m := range p.Models {
+			if !ids[m] {
+				t.Errorf("%s: model %q is NOT served by the provider (remove it from the catalog/config)", name, m)
+			}
+		}
 	}
 }

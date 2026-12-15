@@ -6,12 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 )
 
 //go:embed assets/fonts/JetBrainsMono-Regular.ttf
@@ -131,7 +129,6 @@ type runtimeConfig struct {
 	mu              sync.RWMutex
 	defaultProvider string
 	defaultModel    string
-	liveCheck       bool // verify provider catalogs against the live APIs
 	loggingEnabled  bool
 	logsDir         string
 	artifactsDir    string
@@ -330,170 +327,8 @@ func LoadConfig() error {
 			rt.defaultModel = p.Models[0]
 		}
 	}
-	rt.liveCheck = true
 
 	return nil
-}
-
-// Model catalogs go stale: providers retire or rename models, and a model the
-// API no longer serves fails every task with 404. Every provider here speaks
-// the OpenAI-compatible protocol, so each provider's model list is verified
-// against its live GET {baseUrl}/models endpoint (OpenRouter's list is public,
-// every other provider needs its API key). A model the provider does not serve
-// is hidden from the picker. The lists are refreshed at most once per hour.
-type liveCatalog struct {
-	fetched time.Time
-	ids     map[string]bool
-}
-
-var liveCatalogs = struct {
-	sync.Mutex
-	refreshing bool
-	byProvider map[string]*liveCatalog
-}{byProvider: map[string]*liveCatalog{}}
-
-const liveCatalogTTL = time.Hour
-
-func liveCatalogURL(baseURL string) string {
-	return strings.TrimRight(baseURL, "/") + "/models"
-}
-
-func fetchModelIDs(url, apiKey string) (map[string]bool, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-	client := &http.Client{Timeout: 4 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
-	}
-	var body struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, err
-	}
-	if len(body.Data) == 0 {
-		return nil, fmt.Errorf("%s: empty model list", url)
-	}
-	ids := make(map[string]bool, len(body.Data))
-	for _, m := range body.Data {
-		ids[m.ID] = true
-	}
-	return ids, nil
-}
-
-// refreshLiveCatalogs fetches the live model list of every verifiable provider
-// whose cached list is older than liveCatalogTTL. Providers are queried
-// concurrently. A failed fetch keeps the previous list (or no list), so being
-// offline never hides models.
-func refreshLiveCatalogs() {
-	rt.mu.RLock()
-	if !rt.liveCheck {
-		rt.mu.RUnlock()
-		return
-	}
-	liveCatalogs.Lock()
-	if liveCatalogs.refreshing {
-		liveCatalogs.Unlock()
-		rt.mu.RUnlock()
-		return
-	}
-	liveCatalogs.refreshing = true
-	liveCatalogs.Unlock()
-	rt.mu.RUnlock()
-	defer func() {
-		liveCatalogs.Lock()
-		liveCatalogs.refreshing = false
-		liveCatalogs.Unlock()
-	}()
-
-	type job struct{ name, url, key string }
-	var jobs []job
-	rt.mu.RLock()
-	for _, name := range rt.providerOrder {
-		p, ok := rt.providers[name]
-		if !ok || len(p.Models) == 0 || p.BaseURL == "" {
-			continue
-		}
-		if p.APIKey == "" && name != "openrouter" {
-			continue // nothing to verify against
-		}
-		liveCatalogs.Lock()
-		c := liveCatalogs.byProvider[name]
-		liveCatalogs.Unlock()
-		if c != nil && time.Since(c.fetched) < liveCatalogTTL {
-			continue
-		}
-		jobs = append(jobs, job{name, liveCatalogURL(p.BaseURL), p.APIKey})
-	}
-	rt.mu.RUnlock()
-
-	var wg sync.WaitGroup
-	for _, j := range jobs {
-		wg.Add(1)
-		go func(j job) {
-			defer wg.Done()
-			ids, err := fetchModelIDs(j.url, j.key)
-			liveCatalogs.Lock()
-			defer liveCatalogs.Unlock()
-			c := liveCatalogs.byProvider[j.name]
-			if c == nil {
-				c = &liveCatalog{}
-				liveCatalogs.byProvider[j.name] = c
-			}
-			if err != nil {
-				if c.ids == nil {
-					log.Printf("Warning: could not verify %s models against %s (%v); keeping the configured list", j.name, j.url, err)
-				} else {
-					log.Printf("Warning: could not refresh %s models (%v); keeping the previous live list", j.name, err)
-				}
-			} else {
-				c.ids = ids
-			}
-			c.fetched = time.Now() // retry at most once per TTL, success or not
-		}(j)
-	}
-	wg.Wait()
-}
-
-// liveModels returns the models of a provider that its live API serves right
-// now. A provider that cannot be verified (no key, or the list was never
-// fetched) is returned unchanged. A list that would hide every model is ignored,
-// so a broken list never empties the picker.
-func liveModels(provider string, models []string) []string {
-	if !rt.liveCheck || len(models) == 0 {
-		return models
-	}
-	liveCatalogs.Lock()
-	defer liveCatalogs.Unlock()
-	c := liveCatalogs.byProvider[provider]
-	if c == nil || len(c.ids) == 0 {
-		return models
-	}
-	out := make([]string, 0, len(models))
-	for _, m := range models {
-		if c.ids[m] {
-			out = append(out, m)
-			continue
-		}
-		log.Printf("%s no longer serves model %q; hidden from the model picker", provider, m)
-	}
-	if len(out) == 0 {
-		log.Printf("Warning: the live %s model list matched none of the configured models; keeping the configured list", provider)
-		return models
-	}
-	return out
 }
 
 // mergeProviderConfig merges a provider entry from config.json into its
@@ -565,7 +400,7 @@ func ResolveProviderForModel(model string) (string, bool) {
 
 	for _, name := range rt.providerOrder {
 		p := rt.providers[name]
-		for _, m := range liveModels(name, p.Models) {
+		for _, m := range p.Models {
 			if m == model {
 				return name, true
 			}
@@ -584,7 +419,6 @@ func GetDefaultProviderAndModel() (string, string) {
 // GetAvailableModels returns all known models with their credential status,
 // with models that have credentials listed first.
 func GetAvailableModels() []ModelInfo {
-	refreshLiveCatalogs()
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
 
@@ -596,7 +430,7 @@ func GetAvailableModels() []ModelInfo {
 			continue
 		}
 		hasCreds := p.APIKey != ""
-		for _, m := range liveModels(name, p.Models) {
+		for _, m := range p.Models {
 			levels := ThinkingLevelsForModel(m)
 			defaultLevel := ""
 			if len(levels) > 0 {
