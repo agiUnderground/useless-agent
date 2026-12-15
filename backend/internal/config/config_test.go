@@ -1,9 +1,6 @@
 package config
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 	rt.mu.Lock()
@@ -164,25 +161,30 @@ func TestOpenRouterLiveCatalog(t *testing.T) {
 		t.Skip("network")
 	}
 	rt.mu.Lock()
-	rt.openRouterLive = true
+	rt.liveCheck = true
 	rt.mu.Unlock()
-	defer func() { rt.mu.Lock(); rt.openRouterLive = false; rt.mu.Unlock() }()
+	defer func() {
+		rt.mu.Lock()
+		rt.liveCheck = false
+		rt.mu.Unlock()
+		liveCatalogs.Lock()
+		liveCatalogs.byProvider = map[string]*liveCatalog{}
+		liveCatalogs.Unlock()
+	}()
 
-	openRouterCatalog.Lock()
-	openRouterCatalog.ids, openRouterCatalog.fetched = nil, time.Time{}
-	openRouterCatalog.Unlock()
-
-	ids, err := fetchOpenRouterModelIDs()
-	if err != nil {
-		t.Fatalf("fetch live list: %v", err)
-	}
-	for _, m := range defaultProviderCatalog()["openrouter"].Models {
-		if !ids[m] {
+	catalog := defaultProviderCatalog()["openrouter"].Models
+	refreshLiveCatalogs()
+	for _, m := range catalog {
+		if liveModels("openrouter", []string{m})[0] != m {
 			t.Errorf("catalog model %q is not served by OpenRouter", m)
 		}
 	}
-	got := liveModels("openrouter", append([]string{"google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free"}, defaultProviderCatalog()["openrouter"].Models...))
-	if len(got) != len(defaultProviderCatalog()["openrouter"].Models) {
+	got := liveModels("openrouter", append([]string{"google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free"}, catalog...))
+	if len(got) != len(catalog) {
 		t.Fatalf("stale models not hidden: %v", got)
+	}
+	// An unverifiable provider is returned unchanged.
+	if got := liveModels("unknown-provider", []string{"x"}); len(got) != 1 {
+		t.Fatalf("unverifiable provider must be returned unchanged: %v", got)
 	}
 }
