@@ -20,6 +20,8 @@
   --shell-accent: #e7e9ec;
   --shell-accent-subtle: rgba(231, 233, 236, 0.08);
   --shell-accent-border: rgba(231, 233, 236, 0.3);
+  --shell-action: #c9cfd7;
+  --shell-action-hover: #d9dee5;
   --shell-brand: #ffc107;
   --shell-running: #5fd3a0;
   --shell-danger: #e0524f;
@@ -340,14 +342,14 @@
 }
 
 .new-workspace-confirm {
-  background: var(--shell-accent);
+  background: var(--shell-action);
   color: #0b0d10;
   border: none;
   font-weight: 600;
 }
 
 .new-workspace-confirm:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--shell-action-hover);
 }
 
 .new-workspace-confirm:disabled {

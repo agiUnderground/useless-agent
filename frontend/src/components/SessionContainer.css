@@ -695,3 +695,15 @@
     box-shadow: 0 0 0 rgba(231, 233, 236, 0);
   }
 }
+
+.session-container.selected::before,
+.session-container.user-assist-active::before {
+  animation: none;
+  border: 1px solid #3a404b;
+  box-shadow: 0 0 0 1px rgba(231, 233, 236, 0.12);
+}
+
+.session-container.user-assist-active::before {
+  border-color: rgba(124, 192, 232, 0.5);
+  box-shadow: 0 0 0 1px rgba(124, 192, 232, 0.12);
+}

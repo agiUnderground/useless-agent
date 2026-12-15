@@ -103,12 +103,10 @@ const ConnectionOverlay: React.FC<ConnectionOverlayProps> = ({
     const { toLocal } = metrics;
 
     const chatFieldsetElement = document.getElementById('chatFieldset');
-    const chatInput = document.getElementById('llmChatInput') as HTMLTextAreaElement | null;
     const mainContentElement = document.querySelector('.main-content') as HTMLElement | null;
-    if (!chatFieldsetElement || !chatInput || !mainContentElement) return null;
+    if (!chatFieldsetElement || !mainContentElement) return null;
 
     const chatRect = toLocal(chatFieldsetElement.getBoundingClientRect());
-    const inputRect = toLocal(chatInput.getBoundingClientRect());
     const stageRect = toLocal(mainContentElement.getBoundingClientRect());
 
     // Every visible session is an obstacle for the line, the selected one is the target.
@@ -124,7 +122,8 @@ const ConnectionOverlay: React.FC<ConnectionOverlayProps> = ({
     if (targetIndex === -1) return null;
 
     const route = routeConnection({
-      start: { x: inputRect.right, y: inputRect.top + inputRect.height / 2 },
+      // The line leaves the chat panel at the middle of its right edge.
+      start: { x: chatRect.right, y: chatRect.top + chatRect.height / 2 },
       channelX: chatRect.right + (stageRect.left - chatRect.right) / 2,
       stage: stageRect,
       sessions,
@@ -204,6 +203,21 @@ const ConnectionOverlay: React.FC<ConnectionOverlayProps> = ({
       return linesEqual(nextLines, prevLines) ? prevLines : nextLines;
     });
   };
+
+  // Re-route whenever the chat panel, a session or the stage changes size
+  // (textarea grows, tasks list scrolls in, grid reflows), not only on window resize.
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => recalculateConnectionLines());
+    const targets = [
+      document.getElementById('chatFieldset'),
+      document.querySelector('.main-content'),
+      document.querySelector('.toolbar'),
+      ...document.querySelectorAll('.session-container'),
+    ];
+    targets.forEach(el => el && observer.observe(el));
+    return () => observer.disconnect();
+  }, [selectedSessionId, userAssistActive, sessions, settingsOpen, isExpanded, layoutVersion]);
 
   const updateUserAssistLine = () => {
     if (!svgRef.current) return;

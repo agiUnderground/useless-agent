@@ -682,16 +682,16 @@ fieldset legend {
 
 #setTargetIP,
 #llmSendButton {
-  background: #e7e9ec;
-  border-color: #e7e9ec;
+  background: var(--shell-action, #c9cfd7);
+  border-color: var(--shell-action, #c9cfd7);
   color: #0b0d10;
   font-weight: 600;
 }
 
 #setTargetIP:hover,
 #llmSendButton:hover {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: var(--shell-action-hover, #d9dee5);
+  border-color: var(--shell-action-hover, #d9dee5);
 }
 
 #llmSendButton:disabled {
@@ -754,4 +754,62 @@ fieldset legend {
 .stat-value {
   color: #e7e9ec;
   font-variant-numeric: tabular-nums;
+}
+
+#llmSendButton {
+  height: 42px;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+
+/* Calm state language: neutral card, 3px state bar on the left (same marker as
+   the rails), state-coloured label. Only a running task pulses, and only its bar. */
+.task-card {
+  --state: #7d8591;
+  background: #121417;
+  border: 1px solid #22262c;
+  color: #e7e9ec;
+  animation: none;
+  padding-left: 14px;
+}
+
+.task-card::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--state);
+}
+
+.task-card.in-the-queue { --state: #7cc0e8; color: #e7e9ec; border-color: #22262c; }
+.task-card.in-progress { --state: #e3b34c; color: #e7e9ec; border-color: #22262c; }
+.task-card.completed  { --state: #5fd3a0; color: #e7e9ec; border-color: #22262c; }
+.task-card.broken     { --state: #e0524f; color: #e7e9ec; border-color: #22262c; }
+.task-card.canceled   { --state: #7d8591; color: #e7e9ec; border-color: #22262c; }
+
+.task-card.in-progress::before {
+  animation: taskBarPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes taskBarPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.task-card.user-assist-task {
+  --state: #7cc0e8;
+  color: #e7e9ec;
+  border-color: #2c313a;
+  animation: none;
+}
+
+.task-status {
+  color: var(--state);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0.02em;
 }
