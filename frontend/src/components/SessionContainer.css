@@ -24,7 +24,7 @@
 
 .session-container.selected {
   position: relative;
-  border-color: #4CAF50;
+  border-color: #5fd3a0;
 }
 
 /* Keep selection border crisp and continuous above header/screenshot when zoomed out */
@@ -37,7 +37,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  border: 1.5px solid #4CAF50;
+  border: 1.5px solid #5fd3a0;
   box-sizing: border-box;
   border-radius: inherit;
   pointer-events: none;
@@ -47,8 +47,8 @@
 /* Apply golden border when user-assist is active - higher specificity to override selected */
 .session-container.user-assist-active,
 .session-container.selected.user-assist-active {
-  border-color: #FFC107 !important;
-  box-shadow: 0 0 2px rgba(255, 193, 7, 0.5) !important;
+  border-color: #e7e9ec !important;
+  box-shadow: 0 0 2px rgba(231, 233, 236, 0.5) !important;
 }
 
 .workspace-scaled-inner .session-container.user-assist-active,
@@ -62,7 +62,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  border: 1.5px solid #FFC107;
+  border: 1.5px solid #e7e9ec;
   box-sizing: border-box;
   border-radius: inherit;
   pointer-events: none;
@@ -157,32 +157,32 @@
   0% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 2px rgba(76, 175, 80, 0.2),
-      inset 0 0 4px rgba(76, 175, 80, 0.1);
+      inset 0 0 2px rgba(95, 211, 160, 0.2),
+      inset 0 0 4px rgba(95, 211, 160, 0.1);
   }
   25% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 3px rgba(76, 175, 80, 0.3),
-      inset 0 0 6px rgba(76, 175, 80, 0.15);
+      inset 0 0 3px rgba(95, 211, 160, 0.3),
+      inset 0 0 6px rgba(95, 211, 160, 0.15);
   }
   50% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 4px rgba(76, 175, 80, 0.4),
-      inset 0 0 8px rgba(76, 175, 80, 0.2);
+      inset 0 0 4px rgba(95, 211, 160, 0.4),
+      inset 0 0 8px rgba(95, 211, 160, 0.2);
   }
   75% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 3px rgba(76, 175, 80, 0.3),
-      inset 0 0 6px rgba(76, 175, 80, 0.15);
+      inset 0 0 3px rgba(95, 211, 160, 0.3),
+      inset 0 0 6px rgba(95, 211, 160, 0.15);
   }
   100% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 2px rgba(76, 175, 80, 0.2),
-      inset 0 0 4px rgba(76, 175, 80, 0.1);
+      inset 0 0 2px rgba(95, 211, 160, 0.2),
+      inset 0 0 4px rgba(95, 211, 160, 0.1);
   }
 }
 
@@ -190,32 +190,32 @@
   0% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 2px rgba(255, 193, 7, 0.3),
-      inset 0 0 4px rgba(255, 193, 7, 0.2);
+      inset 0 0 2px rgba(231, 233, 236, 0.3),
+      inset 0 0 4px rgba(231, 233, 236, 0.2);
   }
   25% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 3px rgba(255, 193, 7, 0.4),
-      inset 0 0 6px rgba(255, 193, 7, 0.25);
+      inset 0 0 3px rgba(231, 233, 236, 0.4),
+      inset 0 0 6px rgba(231, 233, 236, 0.25);
   }
   50% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 4px rgba(255, 193, 7, 0.5),
-      inset 0 0 8px rgba(255, 193, 7, 0.3);
+      inset 0 0 4px rgba(231, 233, 236, 0.5),
+      inset 0 0 8px rgba(231, 233, 236, 0.3);
   }
   75% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 3px rgba(255, 193, 7, 0.4),
-      inset 0 0 6px rgba(255, 193, 7, 0.25);
+      inset 0 0 3px rgba(231, 233, 236, 0.4),
+      inset 0 0 6px rgba(231, 233, 236, 0.25);
   }
   100% {
     border-width: 1px;
     box-shadow: 
-      inset 0 0 2px rgba(255, 193, 7, 0.3),
-      inset 0 0 4px rgba(255, 193, 7, 0.2);
+      inset 0 0 2px rgba(231, 233, 236, 0.3),
+      inset 0 0 4px rgba(231, 233, 236, 0.2);
   }
 }
 
@@ -227,7 +227,7 @@
   justify-content: space-between;
   align-items: center;
   font-size: 12px;
-  color: #6f6f6f;
+  color: #6a727d;
 }
 
 /* Session recording toggle: "Rec" + a fat dot, on the right side of the header */
@@ -242,7 +242,7 @@
   background: transparent;
   border: 1px solid transparent;
   border-radius: 4px;
-  color: #8a8a8a;
+  color: #7f8793;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   line-height: 1;
@@ -253,7 +253,7 @@
 .rec-btn:hover {
   background-color: rgba(255, 255, 255, 0.06);
   border-color: var(--border-color);
-  color: #cfcfcf;
+  color: #c9cfd7;
 }
 
 .rec-btn:focus {
@@ -261,7 +261,7 @@
 }
 
 .rec-btn:focus-visible {
-  border-color: #FFC107;
+  border-color: #e7e9ec;
 }
 
 /* Fat dot, vertically centered on the text line */
@@ -270,34 +270,34 @@
   height: 9px;
   flex: none;
   border-radius: 50%;
-  background-color: #8a8a8a;
+  background-color: #7f8793;
   transition: background-color 0.2s ease;
 }
 
 .rec-btn.recording {
-  color: #F44336;
+  color: #e0524f;
   border-color: rgba(244, 67, 54, 0.4);
   background-color: rgba(244, 67, 54, 0.08);
 }
 
 .rec-btn.recording .rec-dot {
-  background-color: #F44336;
+  background-color: #e0524f;
   animation: recDotPulse 1.2s ease-in-out infinite;
 }
 
 .rec-time {
-  color: #F44336;
+  color: #e0524f;
   font-variant-numeric: tabular-nums;
   min-width: 34px;
   text-align: left;
 }
 
 .rec-btn.saved {
-  color: #4CAF50;
+  color: #5fd3a0;
 }
 
 .rec-btn.saved .rec-dot {
-  background-color: #4CAF50;
+  background-color: #5fd3a0;
 }
 
 @keyframes recDotPulse {
@@ -314,7 +314,7 @@
 .session-close {
   background: none;
   border: none;
-  color: #ff6b6b;
+  color: #e87673;
   cursor: pointer;
   font-size: 14px;
   padding: 2px 6px;
@@ -538,10 +538,10 @@
 .session-control-btn {
   width: 24px;
   height: 24px;
-  background-color: #1a1a1a;
+  background-color: #15181c;
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  color: #aaa;
+  color: #a4abb6;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -550,14 +550,14 @@
 }
 
 .session-control-btn:hover {
-  background-color: #252525;
-  color: #e0e0e0;
+  background-color: #1f2328;
+  color: #e7e9ec;
 }
 
 .session-control-btn.active {
-  background-color: #333;
-  color: #FFC107;
-  border-color: #FFC107;
+  background-color: #2c313a;
+  color: #e7e9ec;
+  border-color: #e7e9ec;
 }
 
 .session-control-btn svg {
@@ -566,27 +566,27 @@
 }
 
 .session-control-btn.user-assist-btn {
-  background-color: rgba(255, 193, 7, 0.2);
-  border-color: rgba(255, 193, 7, 0.5);
-  color: #FFC107;
+  background-color: rgba(231, 233, 236, 0.2);
+  border-color: rgba(231, 233, 236, 0.5);
+  color: #e7e9ec;
 }
 
 .session-control-btn.user-assist-btn:hover {
-  background-color: rgba(255, 193, 7, 0.5);
+  background-color: rgba(231, 233, 236, 0.5);
   transform: scale(1.05);
 }
 
 .session-control-btn.user-assist-btn svg {
-  filter: drop-shadow(0 0 2px rgba(255, 193, 7, 0.7));
+  filter: drop-shadow(0 0 2px rgba(231, 233, 236, 0.7));
 }
 
 .session-control-btn.close-btn:hover {
-  background-color: #F44336;
+  background-color: #e0524f;
   color: #fff;
 }
 
 .session-control-btn.maximize-btn:hover {
-  background-color: #2196F3;
+  background-color: #7cc0e8;
   color: #fff;
 }
 
@@ -600,7 +600,7 @@
   display: flex;
   align-items: center;
   font-size: 10px;
-  color: #aaa;
+  color: #a4abb6;
 }
 
 .status-indicator {
@@ -611,11 +611,11 @@
 }
 
 .status-indicator.online {
-  background-color: #4CAF50;
+  background-color: #5fd3a0;
 }
 
 .status-indicator.offline {
-  background-color: #F44336;
+  background-color: #e0524f;
 }
 
 .status-text {
@@ -632,7 +632,7 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  color: #6f6f6f;
+  color: #6a727d;
   font-size: 14px;
   text-align: center;
   width: 100%;
@@ -640,10 +640,10 @@
 }
 
 .screenshot-btn {
-  background-color: #1a1a1a;
+  background-color: #15181c;
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  color: #aaa;
+  color: #a4abb6;
   padding: 8px 12px;
   cursor: pointer;
   font-family: 'JetBrains Mono', monospace;
@@ -652,14 +652,14 @@
 }
 
 .screenshot-btn:hover {
-  background-color: #252525;
-  color: #e0e0e0;
-  border-color: #444;
+  background-color: #1f2328;
+  color: #e7e9ec;
+  border-color: #3a404b;
 }
 
 .screenshot-btn:focus {
   outline: none;
-  box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.5);
+  box-shadow: 0 0 0 2px rgba(231, 233, 236, 0.5);
 }
 
 /* Session selection animation */
@@ -669,13 +669,13 @@
 
 @keyframes selectPulse {
   0% {
-    box-shadow: 0 0 0 rgba(76, 175, 80, 0);
+    box-shadow: 0 0 0 rgba(95, 211, 160, 0);
   }
   50% {
-    box-shadow: 0 0 10px rgba(76, 175, 80, 0.5);
+    box-shadow: 0 0 10px rgba(95, 211, 160, 0.5);
   }
   100% {
-    box-shadow: 0 0 0 rgba(76, 175, 80, 0);
+    box-shadow: 0 0 0 rgba(95, 211, 160, 0);
   }
 }
 
@@ -686,12 +686,12 @@
 
 @keyframes userAssistSelectPulse {
   0% {
-    box-shadow: 0 0 0 rgba(255, 193, 7, 0);
+    box-shadow: 0 0 0 rgba(231, 233, 236, 0);
   }
   50% {
-    box-shadow: 0 0 10px rgba(255, 193, 7, 0.5);
+    box-shadow: 0 0 10px rgba(231, 233, 236, 0.5);
   }
   100% {
-    box-shadow: 0 0 0 rgba(255, 193, 7, 0);
+    box-shadow: 0 0 0 rgba(231, 233, 236, 0);
   }
 }

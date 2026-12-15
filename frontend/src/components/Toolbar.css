@@ -21,7 +21,7 @@
 .control-button {
   background-color: rgb(1, 1, 1);
   border: 1px solid var(--border-color);
-  color: #6f6f6f;
+  color: #6a727d;
   padding: 12px;
   border-radius: 5px;
   cursor: pointer;
@@ -58,8 +58,8 @@
 
 .coord-input:focus {
   outline: none;
-  border-color: #555;
-  box-shadow: 0 0 0 1px #555;
+  border-color: #4a515c;
+  box-shadow: 0 0 0 1px #4a515c;
 }
 
 .dark-textarea {
@@ -131,17 +131,17 @@ fieldset legend {
   height: 8px;
   border-radius: 50%;
   margin-right: 8px;
-  background-color: #666; /* Grey - inactive */
+  background-color: #5f6772; /* Grey - inactive */
 }
 
 .connection-status.connected {
-  background-color: #4CAF50; /* Green - connected */
-  box-shadow: 0 0 5px rgba(76, 175, 80, 0.5);
+  background-color: #5fd3a0; /* Green - connected */
+  box-shadow: 0 0 5px rgba(95, 211, 160, 0.5);
 }
 
 .connection-status.connecting {
-  background-color: #FFC107; /* Yellow - connecting/error */
-  box-shadow: 0 0 5px rgba(255, 193, 7, 0.5);
+  background-color: #e7e9ec; /* Yellow - connecting/error */
+  box-shadow: 0 0 5px rgba(231, 233, 236, 0.5);
 }
 
 .connection-button {
@@ -161,8 +161,8 @@ fieldset legend {
   left: 5px;
   width: 10px;
   height: 10px;
-  background-color: black; /* #333; */
-  border: 1px solid #555;
+  background-color: black; /* #2c313a; */
+  border: 1px solid #4a515c;
   border-radius: 50%;
   cursor: pointer;
   z-index: 1000;
@@ -171,14 +171,14 @@ fieldset legend {
 }
 
 .toggle-buttons-btn:hover {
-  background-color: #444;
+  background-color: #3a404b;
 }
 
 /* FPS Button Styles */
 .fps-button {
   background-color: rgb(1, 1, 1);
   border: 1px solid var(--border-color);
-  color: #6f6f6f;
+  color: #6a727d;
   padding: 2px 6px;
   border-radius: 3px;
   cursor: pointer;
@@ -196,9 +196,9 @@ fieldset legend {
 }
 
 .fps-button.active {
-  background-color: #2a2a2a;
+  background-color: #23272d;
   color: #ffffff;
-  border-color: #555555;
+  border-color: #4a515c;
 }
 
 .fps-button:focus {
@@ -214,7 +214,7 @@ fieldset legend {
   width: 10px;
   height: 10px;
   background-color: black;
-  border: 1px solid #555;
+  border: 1px solid #4a515c;
   border-radius: 50%;
   cursor: pointer;
   padding: 0;
@@ -223,7 +223,7 @@ fieldset legend {
 }
 
 .debug-button:hover {
-  background-color: #444;
+  background-color: #3a404b;
 }
 
 /* Screenshot placeholder styles */
@@ -231,7 +231,7 @@ fieldset legend {
   display: flex;
   justify-content: center;
   align-items: center;
-  color: #6f6f6f;
+  color: #6a727d;
   font-size: 14px;
   text-align: center;
   width: 100%;
@@ -307,7 +307,7 @@ fieldset legend {
   
   /* Custom scrollbar styling */
   scrollbar-width: thin;
-  scrollbar-color: #555 #212121;
+  scrollbar-color: #4a515c #191c20;
 }
 
 /* Webkit browsers (Chrome, Safari, Edge) */
@@ -316,23 +316,23 @@ fieldset legend {
 }
 
 #tasksContainer::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox */
 #tasksContainer {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 .tasks-section.visible {
@@ -370,28 +370,28 @@ fieldset legend {
 }
 
 .task-card.in-progress {
-  border-color: #FFC107;
-  color: #FFC107;
+  border-color: #e7e9ec;
+  color: #e7e9ec;
 }
 
 .task-card.completed {
-  border-color: #4CAF50;
-  color: #4CAF50;
+  border-color: #5fd3a0;
+  color: #5fd3a0;
 }
 
 .task-card.broken {
-  border-color: #F44336;
-  color: #F44336;
+  border-color: #e0524f;
+  color: #e0524f;
 }
 
 .task-card.canceled {
-  border-color: #9E9E9E;
-  color: #9E9E9E;
+  border-color: #98a0ab;
+  color: #98a0ab;
 }
 
 .task-card.in-the-queue {
-  border-color: #2196F3;
-  color: #2196F3;
+  border-color: #7cc0e8;
+  color: #7cc0e8;
 }
 
 .task-header {
@@ -479,7 +479,7 @@ fieldset legend {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #FFC107;
+  color: #e7e9ec;
 }
 
 /* Info icon for completed, broken, and canceled tasks - made more transparent */
@@ -507,19 +507,19 @@ fieldset legend {
 
 /* Timer colors for different statuses */
 .task-card.completed .task-timer {
-  color: #66BB6A; /* Lighter green */
+  color: #5fd3a0; /* Lighter green */
 }
 
 .task-card.broken .task-timer {
-  color: #EF5350; /* Lighter red */
+  color: #e0524f; /* Lighter red */
 }
 
 .task-card.canceled .task-timer {
-  color: #BDBDBD; /* Lighter gray */
+  color: #b3bac4; /* Lighter gray */
 }
 
 .task-card.in-the-queue .task-timer {
-  color: #2196F3; /* Blue for queued tasks */
+  color: #7cc0e8; /* Blue for queued tasks */
 }
 
 .sandwatch-icon {
@@ -559,8 +559,8 @@ fieldset legend {
 .inventory-picker-btn:hover,
 .inventory-picker-btn.open {
   background-color: #010b13;
-  color: #FFC107;
-  border-color: #FFC107;
+  color: #e7e9ec;
+  border-color: #e7e9ec;
 }
 
 .inventory-dropdown {
@@ -568,7 +568,7 @@ fieldset legend {
   top: calc(100% + 6px);
   right: 0;
   width: 240px;
-  background: #161616;
+  background: #121417;
   border: 1px solid #3a3a3a;
   border-radius: 8px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
@@ -583,7 +583,7 @@ fieldset legend {
   box-sizing: border-box;
   background: #1f1f1f;
   border: none;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid #2c313a;
   padding: 9px 10px;
   color: #fff;
   font-family: 'JetBrains Mono', monospace;
@@ -595,13 +595,13 @@ fieldset legend {
   max-height: 210px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #444 #161616;
+  scrollbar-color: #3a404b #121417;
 }
 
 .inventory-dropdown-empty {
   padding: 14px 10px;
   text-align: center;
-  color: #777;
+  color: #6e7682;
   font-size: 11px;
 }
 
@@ -626,7 +626,7 @@ fieldset legend {
 }
 
 .inventory-dropdown-item:hover {
-  background: #252525;
+  background: #1f2328;
 }
 
 .inventory-dropdown-name {
@@ -636,5 +636,122 @@ fieldset legend {
 
 .inventory-dropdown-ip {
   font-size: 10px;
-  color: #FFC107;
+  color: #e7e9ec;
+}
+
+/* Control language: graphite surface + hairline; white is the action. */
+fieldset {
+  border-color: #22262c;
+  border-radius: 8px;
+}
+
+fieldset legend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-color);
+  padding: 0 6px;
+}
+
+.control-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: #15181c;
+  border: 1px solid #2c313a;
+  color: #e7e9ec;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.control-button:hover {
+  background: #1f2328;
+  border-color: #3a404b;
+}
+
+.control-button:focus-visible,
+.fps-button:focus-visible {
+  outline: 2px solid #e7e9ec;
+  outline-offset: 1px;
+}
+
+#setTargetIP,
+#llmSendButton {
+  background: #e7e9ec;
+  border-color: #e7e9ec;
+  color: #0b0d10;
+  font-weight: 600;
+}
+
+#setTargetIP:hover,
+#llmSendButton:hover {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+#llmSendButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fps-button {
+  height: 24px;
+  border-radius: 4px;
+  background: #15181c;
+  border-color: #2c313a;
+  color: #9aa1ab;
+  font-size: 11px;
+}
+
+.fps-button:hover {
+  background: #1f2328;
+  color: #e7e9ec;
+}
+
+.fps-button.active {
+  background: #2a2f36;
+  border-color: #3a404b;
+  color: #ffffff;
+}
+
+.toolbar input[type='text'],
+.dark-textarea {
+  background: #0e1013;
+  border: 1px solid #2c313a;
+  border-radius: 6px;
+  color: #e7e9ec;
+}
+
+.toolbar input[type='text'] {
+  height: 32px;
+  box-sizing: border-box;
+}
+
+.toolbar input[type='text']:focus,
+.dark-textarea:focus {
+  border-color: #3a404b;
+  outline: none;
+}
+
+.stat-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 4px 2px;
+  font-size: 12px;
+}
+
+.stat-label {
+  color: #5f6772;
+}
+
+.stat-value {
+  color: #e7e9ec;
+  font-variant-numeric: tabular-nums;
 }

@@ -5,8 +5,8 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #121212;
-  color: #e0e0e0;
+  background-color: #0d0f12;
+  color: #e7e9ec;
   overflow-x: hidden;
 }
 
@@ -17,15 +17,15 @@ code {
 }
 
 #root {
-  --primary-bg: #121212;
-  --secondary-bg: #1a1a1a;
-  --tertiary-bg: #252525;
-  --border-color: #333;
-  --text-color: #e0e0e0;
-  --primary-color: #FFC107;
-  --success-color: #4CAF50;
-  --error-color: #F44336;
-  --info-color: #2196F3;
+  --primary-bg: #0d0f12;
+  --secondary-bg: #15181c;
+  --tertiary-bg: #1f2328;
+  --border-color: #2c313a;
+  --text-color: #e7e9ec;
+  --primary-color: #e7e9ec;
+  --success-color: #5fd3a0;
+  --error-color: #e0524f;
+  --info-color: #7cc0e8;
 }
 
 /* Main content area */
@@ -123,24 +123,24 @@ code {
 }
 
 .pulse-dot {
-  fill: #4CAF50;
+  fill: #5fd3a0;
   animation: pulseTravel 2.5s linear infinite;
   opacity: 0;
 }
 
 @keyframes connectionPulse {
   0% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   100% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   50% {
-    stroke: #66BB6A;
+    stroke: #5fd3a0;
     stroke-width: 1.5;
     opacity: 1;
   }
@@ -168,7 +168,7 @@ code {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #4CAF50;
+  background-color: #5fd3a0;
   animation: startPulse 2s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -179,8 +179,8 @@ code {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background-color: #4CAF50;
-  border: 2px solid #00ff88;
+  background-color: #5fd3a0;
+  border: 2px solid #5fd3a0;
   animation: endPulse 1.5s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -189,11 +189,11 @@ code {
 @keyframes startPulse {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.7);
+    box-shadow: 0 0 0 0 rgba(95, 211, 160, 0.7);
   }
   50% {
     transform: scale(1.2);
-    box-shadow: 0 0 0 8px rgba(76, 175, 80, 0);
+    box-shadow: 0 0 0 8px rgba(95, 211, 160, 0);
   }
 }
 
@@ -214,18 +214,18 @@ code {
 }
 
 .pulse-dot.user-assist {
-  fill: #FFC107;
+  fill: #e7e9ec;
   animation: userAssistPulseTravel 2.5s linear infinite;
 }
 
 @keyframes userAssistPulse {
   0%, 100% {
-    stroke: #FFC107;
+    stroke: #e7e9ec;
     stroke-width: 1;
     opacity: 0.6;
   }
   50% {
-    stroke: #FFD54F;
+    stroke: #ffffff;
     stroke-width: 1.5;
     opacity: 0.8;
   }

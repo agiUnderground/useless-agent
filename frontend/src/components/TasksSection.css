@@ -63,7 +63,7 @@
   
   /* Custom scrollbar styling */
   scrollbar-width: thin;
-  scrollbar-color: #555 #212121;
+  scrollbar-color: #4a515c #191c20;
 }
 
 /* Webkit browsers (Chrome, Safari, Edge) */
@@ -72,23 +72,23 @@
 }
 
 #tasksContainer::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox */
 #tasksContainer {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 .tasks-section.visible {

@@ -29,28 +29,28 @@
 }
 
 .task-card.in-progress {
-  border-color: #FFC107;
-  color: #FFC107;
+  border-color: #e7e9ec;
+  color: #e7e9ec;
 }
 
 .task-card.completed {
-  border-color: #4CAF50;
-  color: #4CAF50;
+  border-color: #5fd3a0;
+  color: #5fd3a0;
 }
 
 .task-card.broken {
-  border-color: #F44336;
-  color: #F44336;
+  border-color: #e0524f;
+  color: #e0524f;
 }
 
 .task-card.canceled {
-  border-color: #9E9E9E;
-  color: #9E9E9E;
+  border-color: #98a0ab;
+  color: #98a0ab;
 }
 
 .task-card.in-the-queue {
-  border-color: #2196F3;
-  color: #2196F3;
+  border-color: #7cc0e8;
+  color: #7cc0e8;
 }
 
 .task-header {
@@ -76,7 +76,7 @@
 
 .task-sequence-number {
   font-size: 10px;
-  color: #888;
+  color: #7d8591;
   margin-right: 8px;
 }
 
@@ -88,13 +88,13 @@
 
 .task-session-info {
   font-size: 10px;
-  color: #888;
+  color: #7d8591;
   margin-bottom: 4px;
 }
 
 .task-model-info {
   font-size: 8px;
-  color: #777;
+  color: #6e7682;
   margin-top: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -124,13 +124,13 @@
 
 .task-session-info {
   font-size: 10px;
-  color: #888;
+  color: #7d8591;
   margin-bottom: 4px;
 }
 
 .task-model-info {
   font-size: 8px;
-  color: #777;
+  color: #6e7682;
   margin-top: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -174,7 +174,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #FFC107;
+  color: #e7e9ec;
 }
 
 /* Info icon for completed, broken, and canceled tasks - made more transparent */
@@ -201,19 +201,19 @@
 
 /* Timer colors for different statuses */
 .task-card.completed .task-timer {
-  color: #66BB6A; /* Lighter green */
+  color: #5fd3a0; /* Lighter green */
 }
 
 .task-card.broken .task-timer {
-  color: #EF5350; /* Lighter red */
+  color: #e0524f; /* Lighter red */
 }
 
 .task-card.canceled .task-timer {
-  color: #BDBDBD; /* Lighter gray */
+  color: #b3bac4; /* Lighter gray */
 }
 
 .task-card.in-the-queue .task-timer {
-  color: #2196F3; /* Blue for queued tasks */
+  color: #7cc0e8; /* Blue for queued tasks */
 }
 
 .timer-text {
@@ -226,8 +226,8 @@
 
 /* User assist task styling */
 .task-card.user-assist-task {
-  border-color: #FFC107;
-  color: #FFC107;
+  border-color: #e7e9ec;
+  color: #e7e9ec;
   animation: userAssistPulse 2s ease-in-out infinite;
   /* Ensure solid background with no transparency */
   opacity: 1 !important;
@@ -235,12 +235,12 @@
 
 @keyframes userAssistPulse {
   0% {
-    box-shadow: 0 0 5px rgba(255, 193, 7, 0.3), 0 0 10px rgba(255, 255, 255, 0.1);
+    box-shadow: 0 0 5px rgba(231, 233, 236, 0.3), 0 0 10px rgba(255, 255, 255, 0.1);
   }
   50% {
-    box-shadow: 0 0 20px rgba(255, 193, 7, 0.6), 0 0 30px rgba(255, 255, 255, 0.2);
+    box-shadow: 0 0 20px rgba(231, 233, 236, 0.6), 0 0 30px rgba(255, 255, 255, 0.2);
   }
   100% {
-    box-shadow: 0 0 5px rgba(255, 193, 7, 0.3), 0 0 10px rgba(255, 255, 255, 0.1);
+    box-shadow: 0 0 5px rgba(231, 233, 236, 0.3), 0 0 10px rgba(255, 255, 255, 0.1);
   }
 }

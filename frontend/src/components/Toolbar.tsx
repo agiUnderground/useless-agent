@@ -415,11 +415,13 @@ const Toolbar: React.FC<ToolbarProps> = ({
       {/* Status fieldset */}
       <fieldset className="status-fieldset">
         <legend>Status</legend>
-        <p style={{margin: 'auto', fontSize: '12px', padding: '5px', width: 'fit-content'}}>
-          Total tokens used: <span id="tokenCounter">{tokenUsage}</span>
+        <p className="stat-line">
+          <span className="stat-label">Tokens used</span>
+          <span id="tokenCounter" className="stat-value">{tokenUsage}</span>
         </p>
-        <p style={{margin: 'auto', fontSize: '12px', padding: '5px', width: 'fit-content'}}>
-          Total network data usage: <span id="networkCounter">{(networkUsage / 1024 / 1024).toFixed(2)} MB</span>
+        <p className="stat-line">
+          <span className="stat-label">Network</span>
+          <span id="networkCounter" className="stat-value">{(networkUsage / 1024 / 1024).toFixed(2)} MB</span>
         </p>
       </fieldset>
 

@@ -16,7 +16,7 @@
 
 .connection-path {
   fill: none;
-  stroke: #4CAF50;
+  stroke: #5fd3a0;
   stroke-width: 1;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -25,7 +25,7 @@
 }
 
 .connection-path.user-assist-active {
-  stroke: #FFC107;
+  stroke: #e7e9ec;
 }
 
 .connection-path.pulsating {
@@ -34,24 +34,24 @@
 }
 
 .pulse-dot {
-  fill: #4CAF50;
+  fill: #5fd3a0;
   animation: pulseTravel 2.5s linear infinite;
   opacity: 0;
 }
 
 @keyframes connectionPulse {
   0% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   100% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   50% {
-    stroke: #66BB6A;
+    stroke: #5fd3a0;
     stroke-width: 1.5;
     opacity: 1;
   }
@@ -79,7 +79,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #4CAF50;
+  background-color: #5fd3a0;
   animation: startPulse 2s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -90,8 +90,8 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background-color: #4CAF50;
-  border: 2px solid #00ff88;
+  background-color: #5fd3a0;
+  border: 2px solid #5fd3a0;
   animation: endPulse 1.5s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -100,11 +100,11 @@
 @keyframes startPulse {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.7);
+    box-shadow: 0 0 0 0 rgba(95, 211, 160, 0.7);
   }
   50% {
     transform: scale(1.2);
-    box-shadow: 0 0 0 8px rgba(76, 175, 80, 0);
+    box-shadow: 0 0 0 8px rgba(95, 211, 160, 0);
   }
 }
 
@@ -121,25 +121,25 @@
 
 /* User-assist connection line styles */
 .connection-path.user-assist {
-  stroke: #FFC107;
+  stroke: #e7e9ec;
   stroke-dasharray: 5, 5;
   opacity: 0.84;
 }
 
 .pulse-dot.user-assist {
-  fill: #FFC107;
+  fill: #e7e9ec;
   animation: userAssistPulseTravel 2.5s linear infinite;
   opacity: 0.84;
 }
 
 @keyframes userAssistPulse {
   0%, 100% {
-    stroke: #FFC107;
+    stroke: #e7e9ec;
     stroke-width: 1;
     opacity: 0.6;
   }
   50% {
-    stroke: #FFD54F;
+    stroke: #ffffff;
     stroke-width: 1.5;
     opacity: 0.8;
   }

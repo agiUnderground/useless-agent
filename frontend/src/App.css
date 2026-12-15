@@ -7,12 +7,12 @@
 }
 
 :root {
-  --dot-bg: #000000de;
-  --dot-color: #403f3f;
+  --dot-bg: #0d0f12;
+  --dot-color: #1f242b;
   --dot-size: 1px;
   --dot-space: 22px;
-  --primary-bg: #212121;
-  --border-color: #333333;
+  --primary-bg: #191c20;
+  --border-color: #2c313a;
 }
 
 html, body {
@@ -100,7 +100,7 @@ html, body {
   
   /* Custom scrollbar styling to match tasks container */
   scrollbar-width: thin;
-  scrollbar-color: #555 #212121;
+  scrollbar-color: #4a515c #191c20;
 }
 
 /* Ensure maximized session takes full space in desktop mode */
@@ -128,23 +128,23 @@ html, body {
 }
 
 .main-content::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 .main-content::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 .main-content::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox */
 .main-content {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 /* Responsive design for screens less than 1100px wide */
@@ -247,7 +247,7 @@ html, body {
 .control-button {
   background-color: rgb(1, 1, 1);
   border: 1px solid var(--border-color);
-  color: #6f6f6f;
+  color: #6a727d;
   padding: 12px;
   border-radius: 5px;
   cursor: pointer;
@@ -391,17 +391,17 @@ fieldset legend {
   height: 8px;
   border-radius: 50%;
   margin-right: 8px;
-  background-color: #666; /* Grey - inactive */
+  background-color: #5f6772; /* Grey - inactive */
 }
 
 .connection-status.connected {
-  background-color: #4CAF50; /* Green - connected */
-  box-shadow: 0 0 5px rgba(76, 175, 80, 0.5);
+  background-color: #5fd3a0; /* Green - connected */
+  box-shadow: 0 0 5px rgba(95, 211, 160, 0.5);
 }
 
 .connection-status.connecting {
-  background-color: #FFC107; /* Yellow - connecting/error */
-  box-shadow: 0 0 5px rgba(255, 193, 7, 0.5);
+  background-color: #e7e9ec; /* Yellow - connecting/error */
+  box-shadow: 0 0 5px rgba(231, 233, 236, 0.5);
 }
 
 .connection-button {
@@ -421,8 +421,8 @@ fieldset legend {
   left: 5px;
   width: 10px;
   height: 10px;
-  background-color: black; /* #333; */
-  border: 1px solid #555;
+  background-color: black; /* #2c313a; */
+  border: 1px solid #4a515c;
   border-radius: 50%;
   cursor: pointer;
   z-index: 1000;
@@ -431,14 +431,14 @@ fieldset legend {
 }
 
 .toggle-buttons-btn:hover {
-  background-color: #444;
+  background-color: #3a404b;
 }
 
 /* FPS Button Styles */
 .fps-button {
   background-color: rgb(1, 1, 1);
   border: 1px solid var(--border-color);
-  color: #6f6f6f;
+  color: #6a727d;
   padding: 2px 6px;
   border-radius: 3px;
   cursor: pointer;
@@ -455,9 +455,9 @@ fieldset legend {
 }
 
 .fps-button.active {
-  background-color: #2a2a2a;
+  background-color: #23272d;
   color: #ffffff;
-  border-color: #555555;
+  border-color: #4a515c;
 }
 
 /* Debug Button Styles */
@@ -468,7 +468,7 @@ fieldset legend {
   width: 10px;
   height: 10px;
   background-color: black;
-  border: 1px solid #555;
+  border: 1px solid #4a515c;
   border-radius: 50%;
   cursor: pointer;
   padding: 0;
@@ -477,7 +477,7 @@ fieldset legend {
 }
 
 .debug-button:hover {
-  background-color: #444;
+  background-color: #3a404b;
 }
 
 /* Screenshot placeholder styles */
@@ -485,7 +485,7 @@ fieldset legend {
   display: flex;
   justify-content: center;
   align-items: center;
-  color: #6f6f6f;
+  color: #6a727d;
   font-size: 14px;
   text-align: center;
   width: 100%;
@@ -557,7 +557,7 @@ fieldset legend {
   
   /* Custom scrollbar styling */
   scrollbar-width: thin;
-  scrollbar-color: #555 #212121;
+  scrollbar-color: #4a515c #191c20;
 }
 
 /* Webkit browsers (Chrome, Safari, Edge) */
@@ -566,23 +566,23 @@ fieldset legend {
 }
 
 #tasksContainer::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 #tasksContainer::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox */
 #tasksContainer {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 .tasks-section.visible {
@@ -620,28 +620,28 @@ fieldset legend {
 }
 
 .task-card.in-progress {
-  border-color: #FFC107;
-  color: #FFC107;
+  border-color: #e7e9ec;
+  color: #e7e9ec;
 }
 
 .task-card.completed {
-  border-color: #4CAF50;
-  color: #4CAF50;
+  border-color: #5fd3a0;
+  color: #5fd3a0;
 }
 
 .task-card.broken {
-  border-color: #F44336;
-  color: #F44336;
+  border-color: #e0524f;
+  color: #e0524f;
 }
 
 .task-card.canceled {
-  border-color: #9E9E9E;
-  color: #9E9E9E;
+  border-color: #98a0ab;
+  color: #98a0ab;
 }
 
 .task-card.in-the-queue {
-  border-color: #2196F3;
-  color: #2196F3;
+  border-color: #7cc0e8;
+  color: #7cc0e8;
 }
 
 .task-header {
@@ -729,7 +729,7 @@ fieldset legend {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: #FFC107;
+  color: #e7e9ec;
 }
 
 /* Info icon for completed, broken, and canceled tasks - made more transparent */
@@ -757,19 +757,19 @@ fieldset legend {
 
 /* Timer colors for different statuses */
 .task-card.completed .task-timer {
-  color: #66BB6A; /* Lighter green */
+  color: #5fd3a0; /* Lighter green */
 }
 
 .task-card.broken .task-timer {
-  color: #EF5350; /* Lighter red */
+  color: #e0524f; /* Lighter red */
 }
 
 .task-card.canceled .task-timer {
-  color: #BDBDBD; /* Lighter gray */
+  color: #b3bac4; /* Lighter gray */
 }
 
 .task-card.in-the-queue .task-timer {
-  color: #2196F3; /* Blue for queued tasks */
+  color: #7cc0e8; /* Blue for queued tasks */
 }
 
 .sandwatch-icon {
@@ -789,7 +789,7 @@ fieldset legend {
   right: 0;
   width: 100%;
   height: 100vh;
-  background-color: #000;
+  background-color: #0b0d10;
   transform: translateX(100%);
   transition: transform 0.3s ease;
   box-shadow: -2px 0 10px rgba(0, 0, 0, 0.5);
@@ -849,13 +849,13 @@ fieldset legend {
   display: flex;
   padding: 0 30px;
   margin-bottom: 15px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid #2c313a;
 }
 
 .settings-tab {
   background: none;
   border: none;
-  color: #888;
+  color: #7d8591;
   font-size: 10px;
   cursor: pointer;
   padding: 8px 4px;
@@ -880,7 +880,7 @@ fieldset legend {
 
 .settings-tab:hover {
   opacity: 1;
-  color: #aaa;
+  color: #a4abb6;
 }
 
 .settings-tab.active {
@@ -1109,7 +1109,7 @@ fieldset legend {
   align-items: center;
   margin-bottom: 10px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #444; /* Medium gray to match scrollbar */
+  border-bottom: 1px solid #3a404b; /* Medium gray to match scrollbar */
 }
 
 .logs-container {
@@ -1120,8 +1120,8 @@ fieldset legend {
 }
 
 .logs-content {
-  background-color: #000; /* Black background */
-  color: #e0e0e0; /* Soft, pleasant light gray text instead of harsh green */
+  background-color: #0b0d10; /* Black background */
+  color: #e7e9ec; /* Soft, pleasant light gray text instead of harsh green */
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   line-height: 1.4;
@@ -1148,34 +1148,34 @@ fieldset legend {
 }
 
 .logs-content::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 .logs-content::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 .logs-content::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox scrollbar for logs content - matching tasks scrollbar */
 .logs-content {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 /* Add text selection styling for logs */
 .logs-content::selection {
-  background-color: rgba(30, 64, 124, 0.7); /* Beautiful dark blue highlight */
-  color: #e0e0e0;
+  background-color: rgba(124, 192, 232, 0.14); /* Beautiful dark blue highlight */
+  color: #e7e9ec;
 }
 
 .logs-content::-moz-selection {
-  background-color: rgba(30, 64, 124, 0.7);
-  color: #e0e0e0;
+  background-color: rgba(124, 192, 232, 0.14);
+  color: #e7e9ec;
 }
 
 /* Server Offline Error Styling */
@@ -1185,19 +1185,19 @@ fieldset legend {
 
 @keyframes blink-red-border-twice {
   0% {
-    border-color: rgba(255, 0, 0, 0.8);
+    border-color: rgba(224, 82, 79, 0.8);
   }
   25% {
-    border-color: rgba(255, 0, 0, 0.3);
+    border-color: rgba(224, 82, 79, 0.35);
   }
   50% {
-    border-color: rgba(255, 0, 0, 0.8);
+    border-color: rgba(224, 82, 79, 0.8);
   }
   75% {
-    border-color: rgba(255, 0, 0, 0.3);
+    border-color: rgba(224, 82, 79, 0.35);
   }
   100% {
-    border-color: rgba(255, 0, 0, 0.8);
+    border-color: rgba(224, 82, 79, 0.8);
   }
 }
 
@@ -1315,13 +1315,13 @@ fieldset legend {
 
 /* Better colors */
 .task-square.in-progress {
-  background-color: rgba(255, 193, 7, 0.8);
-  border-color: rgba(255, 193, 7, 0.6);
+  background-color: rgba(231, 233, 236, 0.8);
+  border-color: rgba(231, 233, 236, 0.6);
 }
 
 .task-square.completed {
-  background-color: rgba(76, 175, 80, 0.8);
-  border-color: rgba(76, 175, 80, 0.6);
+  background-color: rgba(95, 211, 160, 0.8);
+  border-color: rgba(95, 211, 160, 0.6);
 }
 
 .task-square.broken {
@@ -1420,8 +1420,8 @@ fieldset legend {
 }
 
 .timeline-item.active .timeline-dot {
-  background: #4CAF50;
-  box-shadow: 0 0 12px rgba(76, 175, 80, 0.8);
+  background: #5fd3a0;
+  box-shadow: 0 0 12px rgba(95, 211, 160, 0.8);
 }
 
 .timeline-content-wrapper {
@@ -1487,37 +1487,37 @@ fieldset legend {
 }
 
 .timeline-container::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 .timeline-container::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 .timeline-container::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox scrollbar */
 .timeline-container {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 /* Pulse animation for active timeline dots */
 @keyframes pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.4);
+    box-shadow: 0 0 0 0 rgba(95, 211, 160, 0.4);
     transform: scale(1);
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(76, 175, 80, 0.6);
+    box-shadow: 0 0 0 8px rgba(95, 211, 160, 0.6);
     transform: scale(1.1);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.4);
+    box-shadow: 0 0 0 0 rgba(95, 211, 160, 0.4);
     transform: scale(1);
   }
 }
@@ -1610,24 +1610,24 @@ fieldset legend {
 }
 
 .pulse-dot {
-  fill: #4CAF50;
+  fill: #5fd3a0;
   animation: pulseTravel 2.5s linear infinite;
   opacity: 0;
 }
 
 @keyframes connectionPulse {
   0% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   50% {
-    stroke: #4CAF50;
+    stroke: #5fd3a0;
     stroke-width: 1;
     opacity: 0.84;
   }
   100% {
-    stroke: #66BB6A;
+    stroke: #5fd3a0;
     stroke-width: 1.5;
     opacity: 1;
   }
@@ -1655,7 +1655,7 @@ fieldset legend {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #4CAF50;
+  background-color: #5fd3a0;
   animation: startPulse 2s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -1666,8 +1666,8 @@ fieldset legend {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background-color: #4CAF50;
-  border: 2px solid #00ff88;
+  background-color: #5fd3a0;
+  border: 2px solid #5fd3a0;
   animation: endPulse 1.5s ease-in-out infinite;
   z-index: 101;
   pointer-events: none;
@@ -1676,11 +1676,11 @@ fieldset legend {
 @keyframes startPulse {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.7);
+    box-shadow: 0 0 0 0 rgba(95, 211, 160, 0.7);
   }
   50% {
     transform: scale(1.2);
-    box-shadow: 0 0 0 8px rgba(76, 175, 80, 0);
+    box-shadow: 0 0 0 8px rgba(95, 211, 160, 0);
   }
 }
 
@@ -1701,18 +1701,18 @@ fieldset legend {
 }
 
 .pulse-dot.user-assist {
-  fill: #FFC107;
+  fill: #e7e9ec;
   animation: userAssistPulseTravel 2.5s linear infinite;
 }
 
 @keyframes userAssistPulse {
   0%, 100% {
-    stroke: #FFC107;
+    stroke: #e7e9ec;
     stroke-width: 1;
     opacity: 0.6;
   }
   50% {
-    stroke: #FFD54F;
+    stroke: #ffffff;
     stroke-width: 1.5;
     opacity: 0.8;
   }
@@ -1742,8 +1742,8 @@ fieldset legend {
 
 .user-assist-badge {
   display: inline-block;
-  background-color: #FFC107;
-  color: #333;
+  background-color: #e7e9ec;
+  color: #2c313a;
   font-size: 12px;
   font-weight: bold;
   padding: 2px 8px;
@@ -1758,10 +1758,10 @@ fieldset legend {
 
 @keyframes badgePulse {
   0%, 100% {
-    box-shadow: 0 0 5px rgba(255, 193, 7, 0.5);
+    box-shadow: 0 0 5px rgba(231, 233, 236, 0.5);
   }
   50% {
-    box-shadow: 0 0 10px rgba(255, 193, 7, 0.8);
+    box-shadow: 0 0 10px rgba(231, 233, 236, 0.8);
   }
 }
 
@@ -1772,23 +1772,23 @@ fieldset legend {
 
 /* User-assist chat input color */
 .chat-fieldset.user-assist-active legend {
-  color: #FFC107;
+  color: #e7e9ec;
 }
 
 #llmChatInput.user-assist-active {
-  background-color: rgba(255, 193, 7, 0.1);
-  border-color: rgba(255, 193, 7, 0.3);
+  background-color: rgba(231, 233, 236, 0.1);
+  border-color: rgba(231, 233, 236, 0.3);
 }
 
 #llmChatInput.user-assist-active:focus {
-  border-color: rgba(255, 193, 7, 0.5);
-  box-shadow: 0 0 0 2px rgba(255, 193, 7, 0.2);
+  border-color: rgba(231, 233, 236, 0.5);
+  box-shadow: 0 0 0 2px rgba(231, 233, 236, 0.2);
 }
 
 /* Selected session IP display */
 .selected-session-ip {
   font-size: 10px;
-  color: #888;
+  color: #7d8591;
   margin-bottom: 5px;
   text-align: right;
   opacity: 0.7;
@@ -1801,7 +1801,7 @@ fieldset legend {
 
 .selected-session-ip #selectedIpText {
   font-weight: normal;
-  color: #aaa;
+  color: #a4abb6;
 }
 
 /* Chat header container for settings button and session IP */
@@ -1816,7 +1816,7 @@ fieldset legend {
 .settings-button {
   background: none;
   border: none;
-  color: #888;
+  color: #7d8591;
   font-size: 10px;
   cursor: pointer;
   padding: 2px 4px;
@@ -1828,7 +1828,7 @@ fieldset legend {
 
 .settings-button:hover {
   opacity: 1;
-  color: #aaa;
+  color: #a4abb6;
 }
 
 .settings-button:focus {

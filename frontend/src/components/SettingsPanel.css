@@ -5,7 +5,7 @@
   right: 0;
   width: 100%;
   height: 100vh;
-  background-color: #000;
+  background-color: #0b0d10;
   transform: translateX(100%);
   transition: transform 0.3s ease;
   box-shadow: -2px 0 10px rgba(0, 0, 0, 0.5);
@@ -71,13 +71,13 @@
   display: flex;
   padding: 0 30px;
   margin-bottom: 15px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid #2c313a;
 }
 
 .settings-tab {
   background: none;
   border: none;
-  color: #888;
+  color: #7d8591;
   font-size: 10px;
   cursor: pointer;
   padding: 8px 4px;
@@ -102,7 +102,7 @@
 
 .settings-tab:hover {
   opacity: 1;
-  color: #aaa;
+  color: #a4abb6;
 }
 
 .settings-tab.active {
@@ -235,7 +235,7 @@
   align-items: center;
   margin-bottom: 10px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #444; /* Medium gray to match scrollbar */
+  border-bottom: 1px solid #3a404b; /* Medium gray to match scrollbar */
 }
 
 .logs-container {
@@ -248,8 +248,8 @@
 }
 
 .logs-content {
-  background-color: #000; /* Black background */
-  color: #e0e0e0; /* Soft, pleasant light gray text instead of harsh green */
+  background-color: #0b0d10; /* Black background */
+  color: #e7e9ec; /* Soft, pleasant light gray text instead of harsh green */
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   line-height: 1.4;
@@ -278,34 +278,34 @@
 }
 
 .logs-content::-webkit-scrollbar-track {
-  background: #212121;
+  background: #191c20;
   border-radius: 3px;
 }
 
 .logs-content::-webkit-scrollbar-thumb {
-  background: #444;
+  background: #3a404b;
   border-radius: 3px;
 }
 
 .logs-content::-webkit-scrollbar-thumb:hover {
-  background: #666;
+  background: #5f6772;
 }
 
 /* Firefox scrollbar for logs content - matching tasks scrollbar */
 .logs-content {
   scrollbar-width: thin;
-  scrollbar-color: #444 #212121;
+  scrollbar-color: #3a404b #191c20;
 }
 
 /* Add text selection styling for logs */
 .logs-content::selection {
-  background-color: rgba(30, 64, 124, 0.7); /* Beautiful dark blue highlight */
-  color: #e0e0e0;
+  background-color: rgba(124, 192, 232, 0.14); /* Beautiful dark blue highlight */
+  color: #e7e9ec;
 }
 
 .logs-content::-moz-selection {
-  background-color: rgba(30, 64, 124, 0.7);
-  color: #e0e0e0;
+  background-color: rgba(124, 192, 232, 0.14);
+  color: #e7e9ec;
 }
 
 /* Log entry styling */
@@ -379,7 +379,7 @@
 .execution-engine .execution-live-pill {
   font-size: 9px !important;
   letter-spacing: 1.2px;
-  color: #6ab893;
+  color: #5fd3a0;
   animation: livePulse 2.4s ease-in-out infinite;
 }
 
@@ -387,7 +387,7 @@
   margin-left: auto;
   font-size: 9px !important;
   letter-spacing: 1px;
-  color: #88a9cf;
+  color: #7cc0e8;
   border: 1px solid rgba(108, 143, 184, 0.35);
   border-radius: 3px;
   padding: 2px 6px;
@@ -443,7 +443,7 @@
 
 .task-square.selected {
   box-shadow:
-    0 0 0 1px #000,
+    0 0 0 1px #0b0d10,
     0 0 0 2px rgba(255, 255, 255, 0.72);
 }
 
@@ -453,8 +453,8 @@
 }
 
 .task-square.status-completed {
-  background-color: rgba(95, 168, 134, 0.72);
-  border-color: rgba(95, 168, 134, 0.55);
+  background-color: rgba(95, 211, 160, 0.72);
+  border-color: rgba(95, 211, 160, 0.55);
 }
 
 .task-square.status-broken {
@@ -517,19 +517,19 @@
 }
 
 .execution-engine .task-status-chip.status-in-progress {
-  color: #d9a45b;
+  color: #aeb6c2;
   border-color: rgba(217, 164, 91, 0.4);
   background: rgba(217, 164, 91, 0.08);
 }
 
 .execution-engine .task-status-chip.status-completed {
-  color: #6ab893;
-  border-color: rgba(95, 168, 134, 0.4);
-  background: rgba(95, 168, 134, 0.08);
+  color: #5fd3a0;
+  border-color: rgba(95, 211, 160, 0.4);
+  background: rgba(95, 211, 160, 0.08);
 }
 
 .execution-engine .task-status-chip.status-broken {
-  color: #c96b6b;
+  color: #cf6b68;
   border-color: rgba(201, 107, 107, 0.4);
   background: rgba(201, 107, 107, 0.08);
 }
@@ -541,7 +541,7 @@
 }
 
 .execution-engine .task-status-chip.status-in-the-queue {
-  color: #88a9cf;
+  color: #7cc0e8;
   border-color: rgba(108, 143, 184, 0.4);
   background: rgba(108, 143, 184, 0.08);
 }
@@ -575,7 +575,7 @@
   overflow-x: hidden;
   padding-right: 14px;
   scrollbar-width: thin;
-  scrollbar-color: #333 #111;
+  scrollbar-color: #2c313a #111;
 }
 
 .timeline-viewport::-webkit-scrollbar {
@@ -588,7 +588,7 @@
 }
 
 .timeline-viewport::-webkit-scrollbar-thumb {
-  background: #333;
+  background: #2c313a;
   border-radius: 3px;
 }
 
@@ -742,15 +742,15 @@
 }
 
 .execution-engine .tl-status-in-progress {
-  color: #d9a45b;
+  color: #aeb6c2;
 }
 
 .execution-engine .tl-status-completed {
-  color: #6ab893;
+  color: #5fd3a0;
 }
 
 .execution-engine .tl-status-broken {
-  color: #c96b6b;
+  color: #cf6b68;
 }
 
 .execution-engine .tl-status-canceled {
@@ -758,7 +758,7 @@
 }
 
 .execution-engine .tl-status-in-the-queue {
-  color: #88a9cf;
+  color: #7cc0e8;
 }
 
 .execution-engine .tl-text {
@@ -825,11 +825,11 @@
 
 .tl-row.is-failed {
   opacity: 0.92;
-  color: #c97b7b;
+  color: #cf6b68;
 }
 
 .tl-row.is-failed .tl-dot {
-  background: #c96b6b;
+  background: #cf6b68;
 }
 
 .tl-row.is-canceled {
@@ -851,7 +851,7 @@
 }
 
 .tl-row.is-active .tl-dot {
-  background: #d9a45b;
+  background: #aeb6c2;
   box-shadow: 0 0 8px rgba(217, 164, 91, 0.55);
   animation: execDotPulse 1.8s ease-in-out infinite;
 }
@@ -923,9 +923,9 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 9px;
   letter-spacing: 1.2px;
-  color: #6ab893;
+  color: #5fd3a0;
   background: rgba(10, 10, 10, 0.88);
-  border: 1px solid rgba(95, 168, 134, 0.4);
+  border: 1px solid rgba(95, 211, 160, 0.4);
   border-radius: 3px;
   padding: 4px 10px;
   cursor: pointer;
@@ -933,8 +933,8 @@
 }
 
 .timeline-live-btn:hover {
-  background: rgba(95, 168, 134, 0.14);
-  border-color: rgba(95, 168, 134, 0.72);
+  background: rgba(95, 211, 160, 0.14);
+  border-color: rgba(95, 211, 160, 0.72);
 }
 
 /* --- Empty / loading states ------------------------------------ */
