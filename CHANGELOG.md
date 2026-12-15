@@ -19,6 +19,7 @@
 * Models can be starred as favorites in the model picker (☆ next to each model); starred models are always listed at the top of the dropdown and the stars are saved per user on the backend.
 
 #### Bugfixes
+* The minimized workspace frame showed a flat warm near-black plate (`#0d0d0e`) that read as brown next to the cool graphite; it now carries the same dotted canvas as the expanded workspace.
 * Task cards keep their creation order after a reload: tasks re-fetched from a session server are sorted by creation time (and renumbered) instead of being appended after the persisted ones, so an in-progress task no longer jumps to the top.
 * The user-assist connector now ends on the outer edge of the **User Assist** badge (a real element now, instead of a pseudo-element on the legend); the badge, the chat textarea and Send carry the gold accent while assist is active, and the in-progress brush is yellow again (green = completed, red = broken, grey = canceled).
 * Disposable containers no longer survive a `docker compose` restart: docker-controller purges every disposable container and its data volume on startup (only containers labelled `uagent.disposable=true`; nothing else is touched), and the backend removes the inventory rows that pointed at them.

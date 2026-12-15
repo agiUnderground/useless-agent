@@ -586,7 +586,12 @@
               border-color 0.18s ease,
               box-shadow 0.22s ease;
   cursor: pointer;
-  background: #0d0d0e;
+  /* The same dotted canvas as the expanded workspace, so the minimized frame
+     is the work surface itself, not a flat plate. */
+  background:
+    linear-gradient(90deg, var(--dot-bg) calc(var(--dot-space) - var(--dot-size)), transparent 1%) center / var(--dot-space) var(--dot-space),
+    linear-gradient(var(--dot-bg) calc(var(--dot-space) - var(--dot-size)), transparent 1%) center / var(--dot-space) var(--dot-space),
+    var(--dot-color);
 }
 
 .workspace-preview-frame:hover {
