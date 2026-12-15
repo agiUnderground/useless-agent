@@ -1,25 +1,33 @@
-/* Outer App Shell — Precision Obsidian / Graphite / Burnished Gold */
+/* App Shell — two rails of one instrument panel.
+   The left rail says where you are, the second rail says what is here. Both are
+   the same material on the same grid: a 56px header line and a 56px footer line
+   run straight across both rails, and 36px rows start at the same y in each.
+   Amber is the only signal: it marks "you are here" and "running". */
 
 :root {
-  --shell-bg-canvas: #0b0b0c;
-  --shell-bg-nav: #111113;
-  --shell-bg-sidebar: #141416;
-  --shell-bg-surface: #19191c;
+  --shell-bg-canvas: #0e0e10;
+  --shell-bg-nav: #121214;
+  --shell-bg-sidebar: #151517;
+  --shell-bg-surface: #1b1b1e;
   --shell-bg-elevated: #202024;
   --shell-bg-input: #101012;
-  --shell-border-subtle: #222226;
-  --shell-border-default: #2d2d33;
+  --shell-border-subtle: #242428;
+  --shell-border-default: #2e2e33;
   --shell-border-strong: #3e3e46;
-  --shell-text-primary: #f4f4f6;
-  --shell-text-secondary: #a1a1aa;
-  --shell-text-muted: #6c6c75;
+  --shell-text-primary: #ececee;
+  --shell-text-secondary: #9d9da6;
+  --shell-text-muted: #63636c;
   --shell-gold: #f5be0b;
   --shell-gold-hover: #ffd038;
-  --shell-gold-subtle: rgba(245, 190, 11, 0.10);
+  --shell-gold-subtle: rgba(245, 190, 11, 0.1);
   --shell-gold-border: rgba(245, 190, 11, 0.34);
   --shell-danger: #ef4444;
   --shell-danger-subtle: rgba(239, 68, 68, 0.12);
   --shell-header-height: 56px;
+  --shell-footer-height: 56px;
+  --shell-gutter: 12px;
+  --shell-row-height: 36px;
+  --shell-radius: 6px;
 }
 
 .app-shell {
@@ -35,7 +43,7 @@
 }
 
 /* ==========================================================================
-   Primary Persistent Left Sidebar (200px)
+   Left rail: brand, primary navigation, account (200px)
    ========================================================================== */
 
 .shell-nav {
@@ -53,7 +61,7 @@
 
 .shell-brand {
   height: var(--shell-header-height);
-  padding: 0 16px;
+  padding: 0 var(--shell-gutter);
   border-bottom: 1px solid var(--shell-border-subtle);
   display: flex;
   align-items: center;
@@ -63,8 +71,8 @@
 }
 
 .shell-brand-mark {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 2px;
   background: var(--shell-gold);
   flex-shrink: 0;
@@ -80,19 +88,10 @@
 
 .shell-nav-items {
   flex: 1;
-  padding: 16px 10px;
+  padding: var(--shell-gutter);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.shell-nav-section-label {
-  padding: 0 10px 8px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--shell-text-muted);
+  gap: 2px;
 }
 
 .shell-nav-btn {
@@ -101,19 +100,19 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
+  height: var(--shell-row-height);
   padding: 0 10px;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: none;
+  border-radius: var(--shell-radius);
   color: var(--shell-text-secondary);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   text-align: left;
   box-sizing: border-box;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .shell-nav-btn:hover {
@@ -121,18 +120,27 @@
   color: var(--shell-text-primary);
 }
 
+.shell-nav-btn:focus-visible,
+.new-workspace-icon-btn:focus-visible,
+.kill-switch-btn:focus-visible,
+.shell-logout-btn:focus-visible,
+.workspace-delete-btn:focus-visible {
+  outline: 2px solid var(--shell-gold);
+  outline-offset: 1px;
+}
+
 .shell-nav-btn.active {
-  background: var(--shell-bg-elevated);
-  border-color: var(--shell-border-default);
+  background: var(--shell-bg-surface);
   color: var(--shell-text-primary);
 }
 
-.shell-nav-btn.active::before {
+.shell-nav-btn.active::before,
+.workspace-item.active::before {
   content: '';
   position: absolute;
-  left: -1px;
-  top: 7px;
-  bottom: 7px;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   border-radius: 0 2px 2px 0;
   background: var(--shell-gold);
@@ -174,8 +182,8 @@
 }
 
 .shell-nav-footer {
-  height: 56px;
-  padding: 0 12px;
+  height: var(--shell-footer-height);
+  padding: 0 var(--shell-gutter);
   border-top: 1px solid var(--shell-border-subtle);
   display: flex;
   align-items: center;
@@ -196,7 +204,7 @@
 .shell-user-avatar {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--shell-radius);
   background: var(--shell-bg-elevated);
   border: 1px solid var(--shell-border-default);
   color: var(--shell-gold);
@@ -228,10 +236,9 @@
   background: transparent;
   border: 1px solid transparent;
   color: var(--shell-text-muted);
-  border-radius: 6px;
+  border-radius: var(--shell-radius);
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-  flex-shrink: 0;
 }
 
 .shell-logout-btn:hover {
@@ -241,7 +248,7 @@
 }
 
 /* ==========================================================================
-   Secondary Sidebar: Workspaces List (264px — Golden Ratio Harmony)
+   Second rail: workspaces (264px)
    ========================================================================== */
 
 .workspaces-sidebar {
@@ -259,7 +266,7 @@
 
 .workspaces-sidebar-header {
   height: var(--shell-header-height);
-  padding: 0 14px 0 16px;
+  padding: 0 var(--shell-gutter);
   border-bottom: 1px solid var(--shell-border-subtle);
   display: flex;
   align-items: center;
@@ -277,22 +284,18 @@
 }
 
 .workspaces-sidebar-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--shell-text-secondary);
+  letter-spacing: -0.01em;
+  color: var(--shell-text-primary);
+  line-height: 1;
 }
 
 .workspaces-sidebar-count {
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--shell-text-muted);
-  background: var(--shell-bg-elevated);
-  border: 1px solid var(--shell-border-subtle);
-  border-radius: 4px;
-  padding: 1px 6px;
-  line-height: 1.4;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -303,9 +306,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--shell-bg-surface);
+  background: transparent;
   border: 1px solid var(--shell-border-default);
-  border-radius: 6px;
+  border-radius: var(--shell-radius);
   color: var(--shell-text-secondary);
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -319,9 +322,8 @@
 }
 
 .workspaces-create-panel {
-  padding: 12px;
+  padding: var(--shell-gutter);
   border-bottom: 1px solid var(--shell-border-subtle);
-  background: rgba(255, 255, 255, 0.015);
 }
 
 .new-workspace-form {
@@ -336,13 +338,17 @@
   box-sizing: border-box;
   background: var(--shell-bg-input);
   border: 1px solid var(--shell-gold-border);
-  border-radius: 6px;
+  border-radius: var(--shell-radius);
   padding: 0 10px;
   color: var(--shell-text-primary);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
+  font-size: 12.5px;
   outline: none;
-  box-shadow: 0 0 0 2px rgba(245, 190, 11, 0.12);
+}
+
+.new-workspace-input:focus {
+  border-color: var(--shell-gold);
+  box-shadow: 0 0 0 2px rgba(245, 190, 11, 0.14);
 }
 
 .new-workspace-input::placeholder {
@@ -358,9 +364,9 @@
 .new-workspace-form-actions button {
   height: 28px;
   padding: 0 10px;
-  border-radius: 5px;
+  border-radius: var(--shell-radius);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
@@ -396,73 +402,12 @@
 .workspaces-list {
   flex: 1;
   overflow-y: auto;
-  padding: 10px;
+  padding: var(--shell-gutter);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   scrollbar-width: thin;
   scrollbar-color: var(--shell-border-default) transparent;
-}
-
-/* Kill switch (bottom of the workspaces sidebar) */
-.workspaces-sidebar-footer {
-  flex-shrink: 0;
-  padding: 10px;
-  border-top: 1px solid var(--shell-border-subtle);
-}
-
-.kill-switch-btn {
-  width: 100%;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  box-sizing: border-box;
-  background: transparent;
-  border: 1px solid var(--shell-border-default);
-  border-radius: 6px;
-  color: var(--shell-text-muted);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-
-.kill-switch-btn:hover:not(:disabled) {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.45);
-  background: var(--shell-danger-subtle);
-}
-
-.kill-switch-btn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.kill-switch-icon {
-  flex-shrink: 0;
-}
-
-.kill-switch-label {
-  flex: 1;
-  text-align: left;
-}
-
-.kill-switch-count {
-  min-width: 20px;
-  padding: 1px 5px;
-  box-sizing: border-box;
-  border-radius: 4px;
-  border: 1px solid rgba(239, 68, 68, 0.28);
-  background: rgba(239, 68, 68, 0.12);
-  color: #f87171;
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.4;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 .workspace-item {
@@ -470,12 +415,11 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: 7px 10px 7px 12px;
+  border-radius: var(--shell-radius);
   background: transparent;
-  border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease;
 }
 
 .workspace-item:hover {
@@ -483,19 +427,7 @@
 }
 
 .workspace-item.active {
-  background: var(--shell-bg-elevated);
-  border-color: var(--shell-border-default);
-}
-
-.workspace-item.active::before {
-  content: '';
-  position: absolute;
-  left: -1px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: var(--shell-gold);
+  background: var(--shell-bg-surface);
 }
 
 .workspace-item-header {
@@ -507,7 +439,7 @@
 }
 
 .workspace-item-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--shell-text-secondary);
   overflow: hidden;
@@ -558,12 +490,9 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 11px;
+  line-height: 1.2;
   color: var(--shell-text-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.workspace-session-count {
-  line-height: 1.2;
 }
 
 .workspace-active-badge {
@@ -571,7 +500,7 @@
   align-items: center;
   gap: 5px;
   color: var(--shell-gold);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
 }
@@ -587,6 +516,72 @@
 @keyframes wsPulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+/* Kill switch. Same 56px footer box as the account footer on the left rail,
+   so the two hairlines sit on the same pixel row. */
+.workspaces-sidebar-footer {
+  height: var(--shell-footer-height);
+  padding: 0 var(--shell-gutter);
+  border-top: 1px solid var(--shell-border-subtle);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.kill-switch-btn {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  background: transparent;
+  border: 1px solid var(--shell-border-default);
+  border-radius: var(--shell-radius);
+  color: var(--shell-text-muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.kill-switch-btn:hover:not(:disabled) {
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.45);
+  background: var(--shell-danger-subtle);
+}
+
+.kill-switch-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.kill-switch-icon {
+  flex-shrink: 0;
+}
+
+.kill-switch-label {
+  flex: 1;
+  text-align: left;
+}
+
+.kill-switch-count {
+  min-width: 20px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ==========================================================================

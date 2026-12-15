@@ -604,7 +604,6 @@ const App: React.FC = () => {
         </div>
 
         <nav className="shell-nav-items" aria-label="Primary navigation">
-          <div className="shell-nav-section-label">Navigation</div>
           <button
             type="button"
             className={`shell-nav-btn ${activeNav === 'workspaces' ? 'active' : ''}`}
