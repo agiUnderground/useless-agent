@@ -9,6 +9,7 @@ services:
     dns:
       - 1.1.1.1
       - 8.8.8.8
+      - 9.9.9.9
     environment:
       - PROVIDER=${PROVIDER:-}
       - API_KEY=${API_KEY:-}
