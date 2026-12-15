@@ -4,13 +4,13 @@
   flex: 1;
   height: 100vh;
   overflow-y: auto;
-  background: var(--shell-bg-canvas, #0b0b0c);
+  background: var(--shell-bg-canvas, #0d0f12);
   padding: 40px 48px 56px;
   box-sizing: border-box;
   font-family: 'JetBrains Mono', monospace;
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   scrollbar-width: thin;
-  scrollbar-color: #2d2d33 transparent;
+  scrollbar-color: #2c313a transparent;
 }
 
 .inventory-container {
@@ -27,7 +27,7 @@
   gap: 24px;
   padding-bottom: 24px;
   margin-bottom: 24px;
-  border-bottom: 1px solid var(--shell-border-subtle, #222226);
+  border-bottom: 1px solid var(--shell-border-subtle, #22262c);
 }
 
 .inventory-header-copy {
@@ -42,21 +42,18 @@
 
 .inventory-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--shell-text-primary, #f4f4f6);
+  letter-spacing: -0.01em;
+  color: var(--shell-text-primary, #e7e9ec);
   line-height: 1.2;
 }
 
 .inventory-count-pill {
   font-size: 11px;
   font-weight: 500;
-  color: var(--shell-text-muted, #6c6c75);
-  background: var(--shell-bg-surface, #19191c);
-  border: 1px solid var(--shell-border-subtle, #222226);
-  border-radius: 4px;
-  padding: 2px 8px;
+  color: var(--shell-text-muted, #5f6772);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -64,7 +61,7 @@
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
 }
 
 /* Buttons */
@@ -75,9 +72,9 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  background: var(--shell-gold, #f5be0b);
-  color: #111113;
-  border: 1px solid var(--shell-gold, #f5be0b);
+  background: var(--shell-accent, #e7e9ec);
+  color: #0b0d10;
+  border: 1px solid var(--shell-accent, #e7e9ec);
   border-radius: 6px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
@@ -89,20 +86,20 @@
 }
 
 .inventory-primary-btn:hover:not(:disabled) {
-  background: var(--shell-gold-hover, #ffd038);
-  border-color: var(--shell-gold-hover, #ffd038);
+  background: #ffffff;
+  border-color: #ffffff;
 }
 
 .inventory-primary-btn.is-cancel {
   background: transparent;
-  color: var(--shell-text-secondary, #a1a1aa);
-  border-color: var(--shell-border-default, #2d2d33);
+  color: var(--shell-text-secondary, #9aa1ab);
+  border-color: var(--shell-border-default, #2c313a);
 }
 
 .inventory-primary-btn.is-cancel:hover:not(:disabled) {
-  background: var(--shell-bg-elevated, #202024);
-  color: var(--shell-text-primary, #f4f4f6);
-  border-color: var(--shell-border-strong, #3e3e46);
+  background: var(--shell-bg-elevated, #1f2328);
+  color: var(--shell-text-primary, #e7e9ec);
+  border-color: var(--shell-border-strong, #3a404b);
 }
 
 .inventory-primary-btn:disabled {
@@ -117,8 +114,8 @@
   align-items: center;
   justify-content: center;
   background: transparent;
-  color: var(--shell-text-secondary, #a1a1aa);
-  border: 1px solid var(--shell-border-default, #2d2d33);
+  color: var(--shell-text-secondary, #9aa1ab);
+  border: 1px solid var(--shell-border-default, #2c313a);
   border-radius: 6px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
@@ -129,14 +126,14 @@
 
 .inventory-secondary-btn:hover {
   background: rgba(255, 255, 255, 0.03);
-  color: var(--shell-text-primary, #f4f4f6);
-  border-color: var(--shell-border-strong, #3e3e46);
+  color: var(--shell-text-primary, #e7e9ec);
+  border-color: var(--shell-border-strong, #3a404b);
 }
 
 /* Inline Create / Edit Form */
 .inventory-form {
-  background: var(--shell-bg-sidebar, #141416);
-  border: 1px solid var(--shell-border-default, #2d2d33);
+  background: var(--shell-bg-sidebar, #121417);
+  border: 1px solid var(--shell-border-default, #2c313a);
   border-radius: 8px;
   padding: 20px 22px;
   margin-bottom: 24px;
@@ -154,7 +151,7 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--shell-gold, #f5be0b);
+  color: var(--shell-accent, #e7e9ec);
 }
 
 .inventory-form-grid {
@@ -177,17 +174,17 @@
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.03em;
-  color: var(--shell-text-secondary, #a1a1aa);
+  color: var(--shell-text-secondary, #9aa1ab);
 }
 
 .inventory-field input {
   height: 36px;
   box-sizing: border-box;
-  background: var(--shell-bg-input, #101012);
-  border: 1px solid var(--shell-border-default, #2d2d33);
+  background: var(--shell-bg-input, #0e1013);
+  border: 1px solid var(--shell-border-default, #2c313a);
   border-radius: 6px;
   padding: 0 12px;
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   font-family: 'JetBrains Mono', monospace;
   font-size: 12.5px;
   outline: none;
@@ -195,19 +192,19 @@
 }
 
 .inventory-field input::placeholder {
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
 }
 
 .inventory-field input:focus {
-  border-color: var(--shell-gold-border, rgba(245, 190, 11, 0.34));
+  border-color: var(--shell-accent-border, rgba(231, 233, 236, 0.3));
   box-shadow: 0 0 0 2px rgba(245, 190, 11, 0.12);
 }
 
 .inventory-error {
   margin-top: 12px;
   padding: 8px 12px;
-  background: var(--shell-danger-subtle, rgba(239, 68, 68, 0.12));
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--shell-danger-subtle, rgba(224, 82, 79, 0.1));
+  border: 1px solid rgba(224, 82, 79, 0.45);
   border-radius: 6px;
   font-size: 12px;
   color: #fca5a5;
@@ -219,7 +216,7 @@
   gap: 10px;
   margin-top: 18px;
   padding-top: 16px;
-  border-top: 1px solid var(--shell-border-subtle, #222226);
+  border-top: 1px solid var(--shell-border-subtle, #22262c);
 }
 
 /* Search Toolbar */
@@ -243,7 +240,7 @@
   left: 12px;
   width: 14px;
   height: 14px;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
   pointer-events: none;
 }
 
@@ -251,11 +248,11 @@
   width: 100%;
   height: 38px;
   box-sizing: border-box;
-  background: var(--shell-bg-sidebar, #141416);
-  border: 1px solid var(--shell-border-subtle, #222226);
+  background: var(--shell-bg-sidebar, #121417);
+  border: 1px solid var(--shell-border-subtle, #22262c);
   border-radius: 6px;
   padding: 0 34px 0 36px;
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   font-family: 'JetBrains Mono', monospace;
   font-size: 12.5px;
   outline: none;
@@ -263,12 +260,12 @@
 }
 
 .inventory-search-input::placeholder {
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
 }
 
 .inventory-search-input:focus {
-  background: var(--shell-bg-input, #101012);
-  border-color: var(--shell-border-strong, #3e3e46);
+  background: var(--shell-bg-input, #0e1013);
+  border-color: var(--shell-border-strong, #3a404b);
 }
 
 .inventory-search-clear {
@@ -283,27 +280,27 @@
   background: transparent;
   border: none;
   border-radius: 4px;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
   cursor: pointer;
   transition: color 0.14s ease, background-color 0.14s ease;
 }
 
 .inventory-search-clear:hover {
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   background: rgba(255, 255, 255, 0.06);
 }
 
 .inventory-filter-meta {
   font-size: 11.5px;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 /* Empty State */
 .inventory-empty {
-  background: var(--shell-bg-sidebar, #141416);
-  border: 1px dashed var(--shell-border-default, #2d2d33);
+  background: var(--shell-bg-sidebar, #121417);
+  border: 1px dashed var(--shell-border-default, #2c313a);
   border-radius: 8px;
   padding: 48px 24px;
   display: flex;
@@ -316,9 +313,9 @@
   width: 44px;
   height: 44px;
   border-radius: 8px;
-  background: var(--shell-bg-surface, #19191c);
-  border: 1px solid var(--shell-border-subtle, #222226);
-  color: var(--shell-text-muted, #6c6c75);
+  background: var(--shell-bg-surface, #191c20);
+  border: 1px solid var(--shell-border-subtle, #22262c);
+  color: var(--shell-text-muted, #5f6772);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -328,7 +325,7 @@
 .inventory-empty-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   margin-bottom: 6px;
 }
 
@@ -337,16 +334,16 @@
   max-width: 380px;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
 }
 
 /* Server List */
 .inventory-list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--shell-border-subtle, #222226);
+  border: 1px solid var(--shell-border-subtle, #22262c);
   border-radius: 8px;
-  background: var(--shell-bg-sidebar, #141416);
+  background: var(--shell-bg-sidebar, #121417);
   overflow: hidden;
 }
 
@@ -355,7 +352,7 @@
   align-items: center;
   gap: 14px;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--shell-border-subtle, #222226);
+  border-bottom: 1px solid var(--shell-border-subtle, #22262c);
   transition: background-color 0.14s ease;
 }
 
@@ -364,16 +361,16 @@
 }
 
 .inventory-card:hover {
-  background: var(--shell-bg-surface, #19191c);
+  background: var(--shell-bg-surface, #191c20);
 }
 
 .inventory-card-icon {
   width: 34px;
   height: 34px;
   border-radius: 6px;
-  background: var(--shell-bg-elevated, #202024);
-  border: 1px solid var(--shell-border-subtle, #222226);
-  color: var(--shell-text-secondary, #a1a1aa);
+  background: var(--shell-bg-elevated, #1f2328);
+  border: 1px solid var(--shell-border-subtle, #22262c);
+  color: var(--shell-text-secondary, #9aa1ab);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -382,8 +379,8 @@
 }
 
 .inventory-card:hover .inventory-card-icon {
-  color: var(--shell-gold, #f5be0b);
-  border-color: var(--shell-border-default, #2d2d33);
+  color: var(--shell-accent, #e7e9ec);
+  border-color: var(--shell-border-default, #2c313a);
 }
 
 .inventory-card-main {
@@ -401,16 +398,16 @@
 .inventory-card-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--shell-text-primary, #f4f4f6);
+  color: var(--shell-text-primary, #e7e9ec);
   line-height: 1.3;
 }
 
 .inventory-card-ip {
   font-size: 11px;
   font-weight: 500;
-  color: var(--shell-gold, #f5be0b);
-  background: var(--shell-gold-subtle, rgba(245, 190, 11, 0.10));
-  border: 1px solid var(--shell-gold-border, rgba(245, 190, 11, 0.34));
+  color: var(--shell-accent, #e7e9ec);
+  background: var(--shell-accent-subtle, rgba(231, 233, 236, 0.08));
+  border: 1px solid var(--shell-accent-border, rgba(231, 233, 236, 0.3));
   border-radius: 4px;
   padding: 1px 7px;
   line-height: 1.5;
@@ -421,7 +418,7 @@
   margin-top: 4px;
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -441,8 +438,8 @@
   align-items: center;
   justify-content: center;
   background: transparent;
-  color: var(--shell-text-secondary, #a1a1aa);
-  border: 1px solid var(--shell-border-default, #2d2d33);
+  color: var(--shell-text-secondary, #9aa1ab);
+  border: 1px solid var(--shell-border-default, #2c313a);
   border-radius: 5px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11.5px;
@@ -452,28 +449,28 @@
 }
 
 .inventory-action-btn:hover {
-  background: var(--shell-bg-elevated, #202024);
-  color: var(--shell-text-primary, #f4f4f6);
-  border-color: var(--shell-border-strong, #3e3e46);
+  background: var(--shell-bg-elevated, #1f2328);
+  color: var(--shell-text-primary, #e7e9ec);
+  border-color: var(--shell-border-strong, #3a404b);
 }
 
 .inventory-action-btn.connect {
-  background: var(--shell-gold-subtle, rgba(245, 190, 11, 0.10));
-  border-color: var(--shell-gold-border, rgba(245, 190, 11, 0.34));
-  color: var(--shell-gold, #f5be0b);
+  background: var(--shell-accent-subtle, rgba(231, 233, 236, 0.08));
+  border-color: var(--shell-accent-border, rgba(231, 233, 236, 0.3));
+  color: var(--shell-accent, #e7e9ec);
   font-weight: 600;
 }
 
 .inventory-action-btn.connect:hover {
-  background: var(--shell-gold, #f5be0b);
-  border-color: var(--shell-gold, #f5be0b);
-  color: #111113;
+  background: var(--shell-accent, #e7e9ec);
+  border-color: var(--shell-accent, #e7e9ec);
+  color: #0b0d10;
 }
 
 .inventory-action-btn.danger:hover {
-  background: var(--shell-danger-subtle, rgba(239, 68, 68, 0.12));
-  border-color: rgba(239, 68, 68, 0.4);
-  color: var(--shell-danger, #ef4444);
+  background: var(--shell-danger-subtle, rgba(224, 82, 79, 0.1));
+  border-color: rgba(224, 82, 79, 0.55);
+  color: var(--shell-danger, #e0524f);
 }
 
 /* Header action buttons (Add Server + Disposable container) */
@@ -492,8 +489,8 @@
 
 .inventory-secondary-btn:disabled:hover {
   background: transparent;
-  color: var(--shell-text-secondary, #a1a1aa);
-  border-color: var(--shell-border-default, #2d2d33);
+  color: var(--shell-text-secondary, #9aa1ab);
+  border-color: var(--shell-border-default, #2c313a);
 }
 
 .inventory-spinner {
@@ -514,33 +511,33 @@
 
 /* Disposable (temporary Docker) container rows */
 .inventory-card.is-disposable {
-  background: rgba(56, 189, 248, 0.06);
-  box-shadow: inset 3px 0 0 rgba(56, 189, 248, 0.55);
+  background: rgba(124, 192, 232, 0.06);
+  box-shadow: inset 3px 0 0 rgba(124, 192, 232, 0.55);
 }
 
 .inventory-card.is-disposable:hover {
-  background: rgba(56, 189, 248, 0.11);
+  background: rgba(124, 192, 232, 0.11);
 }
 
 .inventory-card.is-disposable .inventory-card-icon,
 .inventory-card.is-disposable:hover .inventory-card-icon {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.35);
+  color: #7cc0e8;
+  background: rgba(124, 192, 232, 0.1);
+  border-color: rgba(124, 192, 232, 0.35);
 }
 
 .inventory-card.is-disposable .inventory-card-ip {
   color: #7dd3fc;
-  background: rgba(56, 189, 248, 0.1);
-  border-color: rgba(56, 189, 248, 0.34);
+  background: rgba(124, 192, 232, 0.1);
+  border-color: rgba(124, 192, 232, 0.34);
 }
 
 .inventory-badge {
   flex-shrink: 0;
   padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(124, 192, 232, 0.4);
+  background: rgba(124, 192, 232, 0.14);
   color: #7dd3fc;
   font-family: 'JetBrains Mono', monospace;
   font-size: 9.5px;
@@ -566,7 +563,7 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--shell-text-muted, #6c6c75);
+  color: var(--shell-text-muted, #5f6772);
   white-space: nowrap;
 }
 
