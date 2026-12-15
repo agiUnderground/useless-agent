@@ -46,7 +46,12 @@ interface ChatFieldsetProps {
   selectedEngineName?: string;
   selectedEngineVersion?: string;
   onSelectEngine?: (name: string, version: string) => void;
+  /** "<provider>/<model id>" keys starred by the user; listed first in the picker. */
+  starredModels?: string[];
+  onToggleStarModel?: (key: string) => void;
 }
+
+const modelKey = (m: ModelOption): string => `${m.provider}/${m.id}`;
 
 const ChatFieldset: React.FC<ChatFieldsetProps> = ({
   selectedSessionIp,
@@ -67,7 +72,9 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
   availableEngines = [],
   selectedEngineName = '',
   selectedEngineVersion = '',
-  onSelectEngine
+  onSelectEngine,
+  starredModels = [],
+  onToggleStarModel
 }) => {
   const [message, setMessage] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -294,6 +301,15 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
         {(() => {
           const currentModelObj = availableModels.find(m => m.id === selectedModel);
           const thinkingLevels = currentModelObj?.thinkingLevels || [];
+          // Starred models always come first; then models with credentials,
+          // then free models (Array.prototype.sort is stable).
+          const starredSet = new Set(starredModels);
+          const sortedModels = [...availableModels].sort(
+            (a, b) =>
+              Number(starredSet.has(modelKey(b))) - Number(starredSet.has(modelKey(a))) ||
+              Number(b.hasCredentials) - Number(a.hasCredentials) ||
+              Number(b.free ?? false) - Number(a.free ?? false)
+          );
           const activeThinkingLevel =
             selectedThinkingLevel ||
             currentModelObj?.defaultThinkingLevel ||
@@ -328,14 +344,9 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                     {availableModels.length === 0 ? (
                       <div className="model-dropdown-empty">No models available</div>
                     ) : (
-                      [...availableModels]
-                        .sort(
-                          (a, b) =>
-                            Number(b.hasCredentials) - Number(a.hasCredentials) ||
-                            Number(b.free ?? false) - Number(a.free ?? false)
-                        )
-                        .map(m => {
+                      sortedModels.map(m => {
                           const isSelected = m.id === selectedModel;
+                          const starred = starredSet.has(modelKey(m));
                           return (
                             <button
                               key={`${m.provider}:${m.id}`}
@@ -343,7 +354,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                               role="option"
                               aria-selected={isSelected}
                               disabled={!m.hasCredentials}
-                              className={`model-dropdown-item ${isSelected ? 'selected' : ''} ${!m.hasCredentials ? 'no-creds' : ''}`}
+                              className={`model-dropdown-item ${isSelected ? 'selected' : ''} ${!m.hasCredentials ? 'no-creds' : ''} ${starred ? 'starred' : ''}`}
                               title={
                                 m.hasCredentials
                                   ? `${m.provider} / ${m.id}`
@@ -359,6 +370,28 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                                 }
                               }}
                             >
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                className={`model-star-btn ${starred ? 'active' : ''}`}
+                                aria-pressed={starred}
+                                aria-label={starred ? `Unstar ${m.id}` : `Star ${m.id}`}
+                                title={starred ? 'Remove from favorites' : 'Add to favorites (always at the top)'}
+                                onClick={e => {
+                                  // The row is itself a button: toggling the star must not select the model.
+                                  e.stopPropagation();
+                                  if (onToggleStarModel) onToggleStarModel(modelKey(m));
+                                }}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (onToggleStarModel) onToggleStarModel(modelKey(m));
+                                  }
+                                }}
+                              >
+                                {starred ? '★' : '☆'}
+                              </span>
                               <span className="model-item-main">
                                 <span className="model-item-name">{m.id}</span>
                                 <span className="model-item-provider">{m.provider}</span>

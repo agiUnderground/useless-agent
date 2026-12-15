@@ -87,3 +87,57 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestMergeProviderConfigExtendsCatalog(t *testing.T) {
+	catalog := ProviderCredentials{
+		BaseURL:    "https://catalog.example/v1",
+		Models:     []string{"catalog-a", "catalog-free"},
+		FreeModels: []string{"catalog-free"},
+	}
+
+	// An older config.json that pins its own model list must not hide the
+	// catalog models (e.g. a free model added by a catalog update).
+	merged := mergeProviderConfig(catalog, ProviderCredentials{
+		APIKey:     "k",
+		BaseURL:    "https://custom.example/v1",
+		Models:     []string{"mine", "catalog-a"},
+		FreeModels: []string{"mine"},
+	})
+	if got, want := merged.Models, []string{"mine", "catalog-a", "catalog-free"}; !equalStrings(got, want) {
+		t.Fatalf("models = %v, want %v", got, want)
+	}
+	if got, want := merged.FreeModels, []string{"mine", "catalog-free"}; !equalStrings(got, want) {
+		t.Fatalf("free models = %v, want %v", got, want)
+	}
+	if merged.APIKey != "k" || merged.BaseURL != "https://custom.example/v1" {
+		t.Fatalf("API key/base URL not applied: %+v", merged)
+	}
+
+	// An empty entry leaves the catalog untouched.
+	untouched := mergeProviderConfig(catalog, ProviderCredentials{})
+	if untouched.APIKey != "" || untouched.BaseURL != catalog.BaseURL ||
+		!equalStrings(untouched.Models, catalog.Models) || !equalStrings(untouched.FreeModels, catalog.FreeModels) {
+		t.Fatalf("empty config changed the catalog: %+v", untouched)
+	}
+
+	// A provider unknown to the catalog keeps exactly its configured models.
+	custom := mergeProviderConfig(ProviderCredentials{}, ProviderCredentials{
+		BaseURL: "https://custom.example/v1",
+		Models:  []string{"x", "x", "y"},
+	})
+	if got, want := custom.Models, []string{"x", "y"}; !equalStrings(got, want) {
+		t.Fatalf("custom provider models = %v, want %v", got, want)
+	}
+}
+
+func TestStarterProvidersDoNotPinCatalogContents(t *testing.T) {
+	providers := starterProviders()
+	if len(providers) != len(defaultProviderCatalog()) {
+		t.Fatalf("starter has %d providers, catalog has %d", len(providers), len(defaultProviderCatalog()))
+	}
+	for name, p := range providers {
+		if p.APIKey != "" || p.BaseURL != "" || len(p.Models) != 0 || len(p.FreeModels) != 0 {
+			t.Fatalf("starter provider %s must only carry an API key slot: %+v", name, p)
+		}
+	}
+}

@@ -4,6 +4,8 @@ export interface AuthUser {
   id: string;
   username: string;
   activeWorkspaceId?: string;
+  /** "<provider>/<model id>" keys starred in the model picker (listed first). */
+  starredModels?: string[];
   createdAt?: number;
 }
 
@@ -179,6 +181,12 @@ export const api = {
     return apiFetch<{ result: string }>('/api/user/preferences', token, {
       method: 'PUT',
       body: JSON.stringify({ activeWorkspaceId }),
+    });
+  },
+  setStarredModels(token: string, starredModels: string[]) {
+    return apiFetch<{ result: string; starredModels?: string[] }>('/api/user/preferences', token, {
+      method: 'PUT',
+      body: JSON.stringify({ starredModels }),
     });
   },
   saveWorkspaceState(

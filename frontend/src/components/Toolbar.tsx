@@ -55,6 +55,9 @@ interface ToolbarProps {
   selectedEngineName?: string;
   selectedEngineVersion?: string;
   onSelectEngine?: (name: string, version: string) => void;
+  /** "<provider>/<model id>" keys starred by the user; listed first in the picker. */
+  starredModels?: string[];
+  onToggleStarModel?: (key: string) => void;
   inventoryServers?: InventoryServer[];
   workspaceId?: string;
 }
@@ -87,6 +90,8 @@ const Toolbar: React.FC<ToolbarProps> = ({
   selectedEngineName = '',
   selectedEngineVersion = '',
   onSelectEngine,
+  starredModels,
+  onToggleStarModel,
   inventoryServers = [],
   workspaceId
 }) => {
@@ -456,6 +461,8 @@ const Toolbar: React.FC<ToolbarProps> = ({
         selectedEngineName={selectedEngineName}
         selectedEngineVersion={selectedEngineVersion}
         onSelectEngine={onSelectEngine}
+        starredModels={starredModels}
+        onToggleStarModel={onToggleStarModel}
       />
     </div>
   );

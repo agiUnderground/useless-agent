@@ -90,6 +90,8 @@ func ThinkingLevelsForModel(model string) []string {
 		return []string{"low", "medium", "high"}
 	case "gemini-2.5-flash":
 		return []string{"none", "low", "medium", "high"}
+	case "gemini-3.5-flash-lite":
+		return []string{"minimal", "low", "medium", "high"}
 	case "gpt-6.2-sol", "o3-mini":
 		return []string{"low", "medium", "high"}
 	case "claude-sonnet-5-5":
@@ -268,19 +270,7 @@ func LoadConfig() error {
 				if !exists {
 					rt.providerOrder = append(rt.providerOrder, name)
 				}
-				if pcfg.APIKey != "" {
-					existing.APIKey = pcfg.APIKey
-				}
-				if pcfg.BaseURL != "" {
-					existing.BaseURL = pcfg.BaseURL
-				}
-				if len(pcfg.Models) > 0 {
-					existing.Models = pcfg.Models
-				}
-				if len(pcfg.FreeModels) > 0 {
-					existing.FreeModels = pcfg.FreeModels
-				}
-				rt.providers[name] = existing
+				rt.providers[name] = mergeProviderConfig(existing, pcfg)
 			}
 		}
 	}
@@ -339,6 +329,46 @@ func LoadConfig() error {
 	}
 
 	return nil
+}
+
+// mergeProviderConfig merges a provider entry from config.json into its
+// built-in catalog entry. The API key and base URL override the catalog.
+// Models and free models are ADDED to the catalog lists (configured models
+// first, then catalog models that are missing) instead of replacing them, so an
+// older config.json can never hide models a catalog update added later (for
+// example a new free Gemini model). config.json can only extend the list.
+func mergeProviderConfig(catalog, cfg ProviderCredentials) ProviderCredentials {
+	merged := catalog
+	if cfg.APIKey != "" {
+		merged.APIKey = cfg.APIKey
+	}
+	if cfg.BaseURL != "" {
+		merged.BaseURL = cfg.BaseURL
+	}
+	if len(cfg.Models) > 0 {
+		merged.Models = unionStrings(cfg.Models, catalog.Models)
+	}
+	if len(cfg.FreeModels) > 0 {
+		merged.FreeModels = unionStrings(cfg.FreeModels, catalog.FreeModels)
+	}
+	return merged
+}
+
+// unionStrings returns the elements of first followed by the elements of extra
+// that are not already present (exact match, order preserved).
+func unionStrings(first, extra []string) []string {
+	out := make([]string, 0, len(first)+len(extra))
+	seen := make(map[string]struct{}, len(first)+len(extra))
+	for _, list := range [][]string{first, extra} {
+		for _, s := range list {
+			if _, dup := seen[s]; dup {
+				continue
+			}
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // GetLLMConfig returns the current default LLM configuration
@@ -485,6 +515,17 @@ func isInsideUselessAgentDir() bool {
 	return false
 }
 
+// starterProviders returns the provider entries written to a new starter
+// config.json: an empty apiKey slot for every catalog provider.
+func starterProviders() map[string]ProviderCredentials {
+	catalog := defaultProviderCatalog()
+	providers := make(map[string]ProviderCredentials, len(catalog))
+	for name := range catalog {
+		providers[name] = ProviderCredentials{APIKey: ""}
+	}
+	return providers
+}
+
 // bootstrapDataDir ensures the data directory, logs/, artifacts/, and a starter
 // config.json exist without ever overwriting or destroying existing files.
 func bootstrapDataDir(dataDir, logsDir, artifactsDir, cfgPath, defaultCfgPath string) {
@@ -519,7 +560,11 @@ func bootstrapDataDir(dataDir, logsDir, artifactsDir, cfgPath, defaultCfgPath st
 		Artifacts: ArtifactsConfig{
 			Dir: artifactsDir,
 		},
-		Providers: defaultProviderCatalog(),
+		// Only an API key slot per provider. Model lists and base URLs are
+		// deliberately not written: they come from the built-in catalog, which
+		// stays the single source of truth (a copy here would keep pinning old
+		// models and hide later catalog updates such as new free models).
+		Providers: starterProviders(),
 	}
 
 	enc := json.NewEncoder(f)

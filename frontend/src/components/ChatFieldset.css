@@ -359,6 +359,35 @@
   cursor: not-allowed;
 }
 
+.model-star-btn {
+  flex-shrink: 0;
+  width: 15px;
+  margin-right: 1px;
+  color: #666;
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+
+.model-star-btn:hover,
+.model-star-btn:focus-visible {
+  color: #e6c04a;
+  outline: none;
+}
+
+.model-star-btn.active {
+  color: #f5c542;
+  text-shadow: 0 0 6px rgba(245, 197, 66, 0.55);
+}
+
+.model-star-btn.active:hover,
+.model-star-btn.active:focus-visible {
+  color: #fff0b0;
+}
+
 .model-item-main {
   display: flex;
   flex-direction: column;

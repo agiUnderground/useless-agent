@@ -87,6 +87,9 @@ export interface WorkspaceAppProps {
     name: string;
     version: string;
   }) => void;
+  /** "<provider>/<model id>" keys starred by the user; listed first in the picker. */
+  starredModels?: string[];
+  onToggleStarModel?: (key: string) => void;
   onZoomOut: () => void;
   /** Saves a finished session recording on the backend. */
   onSaveRecording?: (payload: {
@@ -129,6 +132,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
   onModelSelectionChange,
   initialEngineSelection = null,
   onEngineSelectionChange,
+  starredModels,
+  onToggleStarModel,
   onZoomOut,
   onSaveRecording,
   onPersistState,
@@ -2135,6 +2140,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
           selectedEngineName={selectedEngineName}
           selectedEngineVersion={selectedEngineVersion}
           onSelectEngine={handleSelectEngine}
+          starredModels={starredModels}
+          onToggleStarModel={onToggleStarModel}
           inventoryServers={inventoryServers}
           workspaceId={workspaceId}
         />

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,7 +37,10 @@ type User struct {
 	ID                string `json:"id"`
 	Username          string `json:"username"`
 	ActiveWorkspaceID string `json:"activeWorkspaceId,omitempty"`
-	CreatedAt         int64  `json:"createdAt"`
+	// StarredModels lists "<provider>/<model id>" keys the user starred in the
+	// model picker; starred models are listed first. Stored as a JSON array.
+	StarredModels []string `json:"starredModels,omitempty"`
+	CreatedAt     int64    `json:"createdAt"`
 }
 
 type AuthSession struct {
@@ -238,6 +242,7 @@ func InitDB(dbPath string) error {
 	// Safe migrations for existing databases
 	migrations := []string{
 		`ALTER TABLE users ADD COLUMN active_workspace_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE users ADD COLUMN starred_models TEXT NOT NULL DEFAULT '[]';`,
 		`ALTER TABLE workspaces ADD COLUMN fps INTEGER NOT NULL DEFAULT 5;`,
 		`ALTER TABLE workspaces ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE workspaces ADD COLUMN network_usage INTEGER NOT NULL DEFAULT 0;`,
@@ -331,16 +336,18 @@ func AuthenticateUser(username, password string) (*User, error) {
 	username = strings.TrimSpace(username)
 	var user User
 	var hash string
+	var starred string
 	err = conn.QueryRow(
-		`SELECT id, username, password_hash, active_workspace_id, created_at FROM users WHERE username = ?`,
+		`SELECT id, username, password_hash, active_workspace_id, starred_models, created_at FROM users WHERE username = ?`,
 		username,
-	).Scan(&user.ID, &user.Username, &hash, &user.ActiveWorkspaceID, &user.CreatedAt)
+	).Scan(&user.ID, &user.Username, &hash, &user.ActiveWorkspaceID, &starred, &user.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrInvalidCreds
 		}
 		return nil, err
 	}
+	user.StarredModels = decodeStarredModels(starred)
 
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
 		return nil, ErrInvalidCreds
@@ -386,18 +393,20 @@ func ValidateAuthSession(token string) (*User, *AuthSession, error) {
 
 	var user User
 	var sess AuthSession
+	var starred string
 	err = conn.QueryRow(`
-		SELECT s.token, s.user_id, s.expires_at, s.created_at, u.id, u.username, u.active_workspace_id, u.created_at
+		SELECT s.token, s.user_id, s.expires_at, s.created_at, u.id, u.username, u.active_workspace_id, u.starred_models, u.created_at
 		FROM auth_sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token = ?
-	`, token).Scan(&sess.Token, &sess.UserID, &sess.ExpiresAt, &sess.CreatedAt, &user.ID, &user.Username, &user.ActiveWorkspaceID, &user.CreatedAt)
+	`, token).Scan(&sess.Token, &sess.UserID, &sess.ExpiresAt, &sess.CreatedAt, &user.ID, &user.Username, &user.ActiveWorkspaceID, &starred, &user.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, ErrInvalidCreds
 		}
 		return nil, nil, err
 	}
+	user.StarredModels = decodeStarredModels(starred)
 
 	if time.Now().UnixMilli() > sess.ExpiresAt {
 		_, _ = conn.Exec(`DELETE FROM auth_sessions WHERE token = ?`, token)
@@ -423,6 +432,65 @@ func SetActiveWorkspace(userID, workspaceID string) error {
 		return err
 	}
 	_, err = conn.Exec(`UPDATE users SET active_workspace_id = ? WHERE id = ?`, workspaceID, userID)
+	return err
+}
+
+const (
+	maxStarredModels = 200
+	maxStarredKeyLen = 200
+)
+
+// NormalizeStarredModels trims, de-duplicates and bounds the starred model keys
+// ("<provider>/<model id>"). An empty list clears the stars.
+func NormalizeStarredModels(models []string) []string {
+	out := make([]string, 0, len(models))
+	seen := make(map[string]struct{}, len(models))
+	for _, m := range models {
+		m = strings.TrimSpace(m)
+		if m == "" || len(m) > maxStarredKeyLen {
+			continue
+		}
+		if _, dup := seen[m]; dup {
+			continue
+		}
+		seen[m] = struct{}{}
+		out = append(out, m)
+		if len(out) >= maxStarredModels {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// decodeStarredModels parses the JSON array stored in users.starred_models.
+// Missing or invalid data yields no starred models instead of an error, so a
+// damaged preference can never block login.
+func decodeStarredModels(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var models []string
+	if err := json.Unmarshal([]byte(raw), &models); err != nil {
+		return nil
+	}
+	return NormalizeStarredModels(models)
+}
+
+// SetStarredModels persists the user's starred model keys (replaces the list).
+func SetStarredModels(userID string, models []string) error {
+	conn, err := getDB()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(NormalizeStarredModels(models))
+	if err != nil {
+		return err
+	}
+	_, err = conn.Exec(`UPDATE users SET starred_models = ? WHERE id = ?`, string(encoded), userID)
 	return err
 }
 

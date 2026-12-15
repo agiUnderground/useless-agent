@@ -47,7 +47,7 @@ Currently supported models:
 * Groq (free tier): `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `openai/gpt-oss-120b`, `qwen/qwen3-32b`
 * OpenRouter (free): `deepseek/deepseek-chat:free`, `meta-llama/llama-3.3-70b-instruct:free`, `qwen/qwen-2.5-72b-instruct:free`, `google/gemini-2.0-flash-exp:free`, `mistralai/mistral-7b-instruct:free`
 
-Models marked **(free)** are tagged `FREE` in the model picker. You can mark additional models as free in `config.json` with the `freeModels` array of a provider.
+Models marked **(free)** are tagged `FREE` in the model picker. You can mark additional models as free in `config.json` with the `freeModels` array of a provider. The `models` and `freeModels` arrays in `config.json` **add to** the built-in catalog (they never replace it), so models added by updates — for example new free models — always show up; custom models you list there simply come first. Star (☆) your favorite models in the picker to keep them at the top of the list; stars are saved per user.
 
 **Environment**: Only works on - `Linux + xfce + X11`.  
 

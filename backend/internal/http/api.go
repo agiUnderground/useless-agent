@@ -180,7 +180,7 @@ func AuthLogoutHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"result": "logged out"})
 }
 
-// UserPreferencesHandler handles PUT /api/user/preferences
+// UserPreferencesHandler handles PUT /api/user/preferences (active workspace, starred models)
 func UserPreferencesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut {
 		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -190,18 +190,37 @@ func UserPreferencesHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Both fields are optional and only the provided ones are updated, so a
+	// client that only toggles starred models never clears the active workspace.
 	var req struct {
-		ActiveWorkspaceID string `json:"activeWorkspaceId"`
+		ActiveWorkspaceID *string   `json:"activeWorkspaceId"`
+		StarredModels     *[]string `json:"starredModels"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
-	if err := db.SetActiveWorkspace(user.ID, req.ActiveWorkspaceID); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	if req.ActiveWorkspaceID == nil && req.StarredModels == nil {
+		writeJSONError(w, http.StatusBadRequest, "Nothing to update: expected activeWorkspaceId or starredModels")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": "saved"})
+	resp := map[string]interface{}{"result": "saved"}
+	if req.ActiveWorkspaceID != nil {
+		if err := db.SetActiveWorkspace(user.ID, *req.ActiveWorkspaceID); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if req.StarredModels != nil {
+		starred := db.NormalizeStarredModels(*req.StarredModels)
+		if err := db.SetStarredModels(user.ID, starred); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		// Echo the stored (normalized) list so the client can align with it.
+		resp["starredModels"] = starred
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // WorkspacesHandler handles GET and POST /api/workspaces

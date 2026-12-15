@@ -321,6 +321,24 @@ const App: React.FC = () => {
     [auth]
   );
 
+  // Starred (favorite) models are a per-user preference persisted on the
+  // backend; the model picker lists them first.
+  const starredModels = auth?.user.starredModels ?? [];
+  const toggleStarredModel = useCallback(
+    (key: string) => {
+      if (!auth) return;
+      const current = auth.user.starredModels ?? [];
+      const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
+      const updatedAuth: AuthData = { ...auth, user: { ...auth.user, starredModels: next } };
+      saveStoredAuth(updatedAuth);
+      setAuth(updatedAuth);
+      api.setStarredModels(auth.token, next).catch((err) => {
+        console.error('Failed to persist starred models:', err);
+      });
+    },
+    [auth]
+  );
+
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!auth) return;
@@ -849,6 +867,8 @@ const App: React.FC = () => {
                       }))
                     }
                     initialModelSelection={modelSelectionByWorkspace[activeWorkspace.id] ?? null}
+                    starredModels={starredModels}
+                    onToggleStarModel={toggleStarredModel}
                     onModelSelectionChange={(selection) =>
                       setModelSelectionByWorkspace((prev) => {
                         const current = prev[activeWorkspace.id];
