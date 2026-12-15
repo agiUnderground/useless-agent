@@ -214,7 +214,14 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       id="chatFieldset"
       className={`chat-fieldset ${serverOffline ? 'server-offline' : ''} ${userAssistActive ? 'user-assist-active' : ''}`}
     >
-      <legend>Chat</legend>
+      <legend>
+        Chat
+        {userAssistActive && (
+          <span className="chat-assist-badge" id="chatAssistBadge">
+            User Assist
+          </span>
+        )}
+      </legend>
       
       {/* Chat header with settings button and session IP */}
       <div className="chat-header">

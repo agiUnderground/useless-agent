@@ -348,8 +348,17 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
         }
 
         if (changed) {
+          // Keep the stack in creation order: tasks re-fetched from a session
+          // server must land where they happened, not after the ones that were
+          // persisted (an in-progress task must not jump to the top on reload).
+          next.sort((a, b) => {
+            const ta = typeof a.createdAt === 'number' && a.createdAt > 0 ? a.createdAt : NaN;
+            const tb = typeof b.createdAt === 'number' && b.createdAt > 0 ? b.createdAt : NaN;
+            return Number.isNaN(ta) || Number.isNaN(tb) ? 0 : ta - tb;
+          });
+          const ordered = next.map((t, i) => ({ ...t, sequenceNumber: i + 1 }));
           setTaskSequenceNumber((prev) => Math.max(prev, maxSeq + 1));
-          return next;
+          return ordered;
         }
         return prevTasks;
       });

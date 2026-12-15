@@ -119,8 +119,7 @@
   /* position: relative; REMOVED - legend should remain static for proper badge positioning */
 }
 
-.chat-fieldset.user-assist-active legend::after {
-  content: 'User Assist';
+.chat-assist-badge {
   display: inline-block;
   background-color: #d4a94a;
   color: #0b0d10;

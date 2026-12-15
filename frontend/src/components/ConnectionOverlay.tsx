@@ -365,15 +365,23 @@ const ConnectionOverlay: React.FC<ConnectionOverlayProps> = ({
     const taskRect = toLocal(taskCardElement.getBoundingClientRect());
     const chatRect = toLocal(chatElement.getBoundingClientRect());
     
-    // Calculate center of chat fieldset
+    // The line ends on the outer (top) edge of the User Assist badge, which sits
+    // centred on the chat panel's top border; without a badge it ends on the border.
     const chatCenterX = chatRect.left + chatRect.width / 2;
-    const chatTopY = chatRect.top;
+    let endX = chatCenterX;
+    let endY = chatRect.top;
+    const badge = document.getElementById('chatAssistBadge');
+    if (badge) {
+      const badgeRect = toLocal(badge.getBoundingClientRect());
+      endX = badgeRect.left + badgeRect.width / 2;
+      endY = badgeRect.top;
+    }
     
     // Draw straight line from chat center to bottom edge of task card
     const taskBottomY = taskRect.bottom;
     
     // Straight line from bottom edge of task card to top center of chat
-    return `M ${chatCenterX} ${chatTopY} L ${chatCenterX} ${taskBottomY}`;
+    return `M ${endX} ${endY} L ${endX} ${taskBottomY}`;
   };
 
   // Function to check if task card is visible in tasks container

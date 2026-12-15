@@ -780,7 +780,7 @@ fieldset legend {
 .task-card::before { content: none; }
 
 .task-card.in-the-queue { --state: #8fa3bf; color: #e7e9ec; border-color: #22262c; }
-.task-card.in-progress  { --state: #5fd3a0; color: #e7e9ec; border-color: #22262c; }
+.task-card.in-progress  { --state: #f5c84c; color: #e7e9ec; border-color: #22262c; }
 .task-card.completed    { --state: #9bc47a; color: #e7e9ec; border-color: #22262c; }
 .task-card.broken       { --state: #e0524f; color: #e7e9ec; border-color: #22262c; }
 .task-card.canceled     { --state: #7d8591; color: #e7e9ec; border-color: #22262c; }
