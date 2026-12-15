@@ -66,6 +66,12 @@ type FileConfig struct {
 	Providers       map[string]ProviderCredentials `json:"providers,omitempty"`
 }
 
+// FreeModels marks models with the FREE badge in the picker. Only models that are
+// free by their very model ID belong here (e.g. OpenRouter's ":free" variants,
+// whose paid counterpart is a different ID). A model whose "free tier" merely
+// depends on the account's billing/plan (Gemini, Groq, ...) is billed under the
+// same ID on the paid tier and must NOT be listed: it is a paid model.
+
 // ModelInfo describes a model and whether its provider has credentials configured
 type ModelInfo struct {
 	ID                   string   `json:"id"`
@@ -145,20 +151,16 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 			Models:  []string{"deepseek-flash", "deepseek-chat", "deepseek-reasoner"},
 		},
 		"zai": {
-			BaseURL:    "https://api.z.ai/api/paas/v4",
-			Models:     []string{"glm-5.3", "glm-5.3-flash", "glm-4-flash"},
-			FreeModels: []string{"glm-5.3-flash", "glm-4-flash"},
+			BaseURL: "https://api.z.ai/api/paas/v4",
+			Models:  []string{"glm-5.3", "glm-5.3-flash", "glm-4-flash"},
 		},
 		"gemini": {
 			// OpenAI-compatible endpoint (https://ai.google.dev/gemini-api/docs/openai).
-			// Free-tier models first (see https://ai.google.dev/gemini-api/docs/pricing):
-			// Gemini 4 Hydrogen and Gemini 3.8 Flash are the models with a free tier.
 			// gemini-2.5-flash / gemini-2.5-pro are deprecated and access to them is
 			// limited to projects that used them before, so they return 404 for new
 			// projects and are no longer part of the catalog.
-			BaseURL:    "https://generativelanguage.googleapis.com/v1beta/openai/",
-			Models:     []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"},
-			FreeModels: []string{"gemini-4-hydrogen", "gemini-3.8-flash"},
+			BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+			Models:  []string{"gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"},
 		},
 		"openai": {
 			BaseURL: "https://api.openai.com/v1",
@@ -169,18 +171,16 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 			Models:  []string{"claude-sonnet-5-5", "claude-opus-4-6"},
 		},
 		"qwen": {
-			BaseURL:    "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-			Models:     []string{"qwen4-max", "qwen-vl-max", "qwen3.8-flash"},
-			FreeModels: []string{"qwen3.8-flash"},
+			BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+			Models:  []string{"qwen4-max", "qwen-vl-max", "qwen3.8-flash"},
 		},
 		"minimax": {
 			BaseURL: "https://api.minimax.io/v1",
 			Models:  []string{"MiniMax-M3.1-Flash", "MiniMax-M3.1"},
 		},
 		"groq": {
-			BaseURL:    "https://api.groq.com/openai/v1",
-			Models:     []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
-			FreeModels: []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
+			BaseURL: "https://api.groq.com/openai/v1",
+			Models:  []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
 		},
 		"openrouter": {
 			BaseURL:    "https://openrouter.ai/api/v1",

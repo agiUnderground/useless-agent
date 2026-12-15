@@ -361,10 +361,10 @@
 
 .model-star-btn {
   flex-shrink: 0;
-  width: 15px;
-  margin-right: 1px;
+  width: 32px;
+  margin-right: 2px;
   color: #666;
-  font-size: 12px;
+  font-size: 28px;
   line-height: 1;
   text-align: center;
   cursor: pointer;

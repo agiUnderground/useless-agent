@@ -17,14 +17,12 @@
     "zai": {
       "apiKey": "",
       "baseUrl": "https://api.z.ai/api/paas/v4",
-      "models": ["glm-5.3", "glm-5.3-flash", "glm-4-flash"],
-      "freeModels": ["glm-5.3-flash", "glm-4-flash"]
+      "models": ["glm-5.3", "glm-5.3-flash", "glm-4-flash"]
     },
     "gemini": {
       "apiKey": "",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/",
-      "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"],
-      "freeModels": ["gemini-4-hydrogen", "gemini-3.8-flash"]
+      "models": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"]
     },
     "openai": {
       "apiKey": "",
@@ -39,8 +37,7 @@
     "qwen": {
       "apiKey": "",
       "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-      "models": ["qwen4-max", "qwen-vl-max", "qwen3.8-flash"],
-      "freeModels": ["qwen3.8-flash"]
+      "models": ["qwen4-max", "qwen-vl-max", "qwen3.8-flash"]
     },
     "minimax": {
       "apiKey": "",
@@ -50,8 +47,7 @@
     "groq": {
       "apiKey": "",
       "baseUrl": "https://api.groq.com/openai/v1",
-      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"],
-      "freeModels": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]
+      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]
     },
     "openrouter": {
       "apiKey": "",

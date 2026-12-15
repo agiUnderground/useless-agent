@@ -17,22 +17,29 @@ func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"zai/glm-5.3-flash",
-		"zai/glm-4-flash",
-		"gemini/gemini-4-hydrogen",
-		"gemini/gemini-3.8-flash",
-		"qwen/qwen3.8-flash",
-		"groq/llama-3.3-70b-versatile",
 		"openrouter/deepseek/deepseek-chat:free",
+		"openrouter/mistralai/mistral-7b-instruct:free",
 	} {
 		if !free[want] {
 			t.Fatalf("expected %s to be marked free; free set: %v", want, free)
 		}
 	}
 
-	for _, m := range models {
-		if m.Free && (m.ID == "deepseek-chat" || m.ID == "gpt-4o" || m.ID == "glm-5.3") {
-			t.Fatalf("did not expect paid model %s to be marked free", m.ID)
+	// A model whose free tier only depends on the account's billing/plan is
+	// billed under the same ID on the paid tier: it is a paid model, not FREE.
+	for _, paid := range []string{
+		"deepseek-chat", "gpt-4o", "glm-5.3",
+		"zai/glm-5.3-flash", "zai/glm-4-flash",
+		"gemini/gemini-4-hydrogen", "gemini/gemini-3.8-flash",
+		"qwen/qwen3.8-flash", "groq/llama-3.3-70b-versatile", "groq/openai/gpt-oss-120b",
+	} {
+		for _, m := range models {
+			if paid != m.ID && paid != m.Provider+"/"+m.ID {
+				continue
+			}
+			if m.Free {
+				t.Fatalf("did not expect paid model %s to be marked free", paid)
+			}
 		}
 	}
 }
@@ -53,9 +60,14 @@ func TestGeminiCatalogUsesCurrentModels(t *testing.T) {
 			t.Fatalf("free model %q is not in the Gemini model list", m)
 		}
 	}
+	// Gemini's free tier depends on the project's billing status: same ID on the
+	// paid tier, so no Gemini model is FREE.
+	if len(gemini.FreeModels) != 0 {
+		t.Fatalf("did not expect free Gemini models; free: %v", gemini.FreeModels)
+	}
 	for _, want := range []string{"gemini-4-hydrogen", "gemini-3.8-flash"} {
-		if !containsString(gemini.FreeModels, want) {
-			t.Fatalf("expected %s to be a free Gemini model; free: %v", want, gemini.FreeModels)
+		if !containsString(gemini.Models, want) {
+			t.Fatalf("expected %s to be in the Gemini model list; models: %v", want, gemini.Models)
 		}
 	}
 	// Thinking levels per https://ai.google.dev/gemini-api/docs/thinking.
