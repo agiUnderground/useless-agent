@@ -44,8 +44,8 @@ Currently supported models:
 * Anthropic: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`
 * Qwen.AI: `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-plus`
 * MiniMax: `MiniMax-M3.1-Flash`, `MiniMax-M3`
-* Groq: `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `openai/gpt-oss-120b`, `qwen/qwen3-32b`
-* OpenRouter (free): `deepseek/deepseek-chat:free`, `meta-llama/llama-3.3-70b-instruct:free`, `qwen/qwen-2.5-72b-instruct:free`, `google/gemini-2.0-flash-exp:free`, `mistralai/mistral-7b-instruct:free`
+* Groq: `openai/gpt-oss-120b`, `moonshotai/kimi-k2-instruct`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`
+* OpenRouter (free): `z-ai/glm-5.3:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`, `nvidia/nemotron-3.5-super-vl:free`, `meta/muse-ember-1.1:free`, `nvidia/nemotron-3.5-lightning:free`, `google/gemma-4-31b-it:free`
 
 Models tagged `FREE` in the model picker are free by their model ID only (OpenRouter `:free`). A model whose "free tier" merely depends on the account's billing or plan (the same model ID is billed on the paid tier, e.g. Gemini or Groq) is treated as a paid model and is not tagged. If a model is free for **your** account, tag it yourself with the `freeModels` array of its provider in `config.json`. The `models` and `freeModels` arrays in `config.json` **add to** the built-in catalog (they never replace it), so models added by updates always show up; custom models you list there simply come first. Star (☆) your favorite models in the picker to keep them at the top of the list; stars are saved per user.
 

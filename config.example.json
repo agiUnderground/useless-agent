@@ -47,13 +47,13 @@
     "groq": {
       "apiKey": "",
       "baseUrl": "https://api.groq.com/openai/v1",
-      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]
+      "models": ["openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
     },
     "openrouter": {
       "apiKey": "",
       "baseUrl": "https://openrouter.ai/api/v1",
-      "models": ["deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"],
-      "freeModels": ["deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"]
+      "models": ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"],
+      "freeModels": ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"]
     }
   }
 }

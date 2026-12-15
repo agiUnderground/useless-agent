@@ -6,10 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 //go:embed assets/fonts/JetBrainsMono-Regular.ttf
@@ -129,6 +131,7 @@ type runtimeConfig struct {
 	mu              sync.RWMutex
 	defaultProvider string
 	defaultModel    string
+	openRouterLive  bool // drop OpenRouter models the live API no longer serves
 	loggingEnabled  bool
 	logsDir         string
 	artifactsDir    string
@@ -180,12 +183,12 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 		},
 		"groq": {
 			BaseURL: "https://api.groq.com/openai/v1",
-			Models:  []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
+			Models:  []string{"openai/gpt-oss-120b", "moonshotai/kimi-k2-instruct", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"},
 		},
 		"openrouter": {
 			BaseURL:    "https://openrouter.ai/api/v1",
-			Models:     []string{"deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"},
-			FreeModels: []string{"deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"},
+			Models:     []string{"z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"},
+			FreeModels: []string{"z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "nvidia/nemotron-3.5-super-vl:free", "meta/muse-ember-1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"},
 		},
 	}
 }
@@ -327,8 +330,83 @@ func LoadConfig() error {
 			rt.defaultModel = p.Models[0]
 		}
 	}
+	rt.openRouterLive = true
 
 	return nil
+}
+
+// OpenRouter's free models change daily and a model the API no longer serves
+// returns 404 on every request, so OpenRouter models (catalog and config.json)
+// are filtered against the provider's live, public model list.
+var openRouterModelsURL = "https://openrouter.ai/api/v1/models"
+
+var openRouterCatalog = struct {
+	sync.Mutex
+	fetched time.Time
+	ids     map[string]bool
+}{}
+
+const openRouterCatalogTTL = time.Hour
+
+func fetchOpenRouterModelIDs() (map[string]bool, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(openRouterModelsURL)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("OpenRouter model list: %s", resp.Status)
+	}
+	var body struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(body.Data))
+	for _, m := range body.Data {
+		ids[m.ID] = true
+	}
+	return ids, nil
+}
+
+// liveModels returns the models of a provider that are actually served right
+// now. Only OpenRouter is verified live (public list, no key needed); every
+// other provider is returned unchanged. If the list cannot be fetched the
+// models are left untouched, and a list that would hide every model is ignored.
+func liveModels(provider string, models []string) []string {
+	if !rt.openRouterLive || provider != "openrouter" || len(models) == 0 {
+		return models
+	}
+	openRouterCatalog.Lock()
+	defer openRouterCatalog.Unlock()
+	if openRouterCatalog.ids == nil || time.Since(openRouterCatalog.fetched) > openRouterCatalogTTL {
+		ids, err := fetchOpenRouterModelIDs()
+		if err != nil {
+			log.Printf("Warning: could not verify OpenRouter models against the live API (%v); keeping the configured list", err)
+			if openRouterCatalog.ids == nil {
+				return models
+			}
+		} else {
+			openRouterCatalog.ids = ids
+			openRouterCatalog.fetched = time.Now()
+		}
+	}
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if openRouterCatalog.ids[m] {
+			out = append(out, m)
+			continue
+		}
+		log.Printf("OpenRouter no longer serves model %q; hidden from the model picker", m)
+	}
+	if len(out) == 0 {
+		return models
+	}
+	return out
 }
 
 // mergeProviderConfig merges a provider entry from config.json into its
@@ -400,7 +478,7 @@ func ResolveProviderForModel(model string) (string, bool) {
 
 	for _, name := range rt.providerOrder {
 		p := rt.providers[name]
-		for _, m := range p.Models {
+		for _, m := range liveModels(name, p.Models) {
 			if m == model {
 				return name, true
 			}
@@ -430,7 +508,7 @@ func GetAvailableModels() []ModelInfo {
 			continue
 		}
 		hasCreds := p.APIKey != ""
-		for _, m := range p.Models {
+		for _, m := range liveModels(name, p.Models) {
 			levels := ThinkingLevelsForModel(m)
 			defaultLevel := ""
 			if len(levels) > 0 {

@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 	rt.mu.Lock()
@@ -17,8 +20,8 @@ func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"openrouter/deepseek/deepseek-chat:free",
-		"openrouter/mistralai/mistral-7b-instruct:free",
+		"openrouter/z-ai/glm-5.3:free",
+		"openrouter/nvidia/nemotron-3.5-super-vl:free",
 	} {
 		if !free[want] {
 			t.Fatalf("expected %s to be marked free; free set: %v", want, free)
@@ -31,7 +34,7 @@ func TestGetAvailableModelsMarksFreeModels(t *testing.T) {
 		"deepseek-chat", "gpt-4o", "glm-5.3",
 		"zai/glm-5.3-flash", "zai/glm-4-flash",
 		"gemini/gemini-4-hydrogen", "gemini/gemini-3.8-flash",
-		"qwen/qwen3.8-flash", "groq/llama-3.3-70b-versatile", "groq/openai/gpt-oss-120b",
+		"qwen/qwen3.8-flash", "groq/openai/gpt-oss-120b", "groq/moonshotai/kimi-k2-instruct",
 	} {
 		for _, m := range models {
 			if paid != m.ID && paid != m.Provider+"/"+m.ID {
@@ -151,5 +154,35 @@ func TestStarterProvidersDoNotPinCatalogContents(t *testing.T) {
 		if p.APIKey != "" || p.BaseURL != "" || len(p.Models) != 0 || len(p.FreeModels) != 0 {
 			t.Fatalf("starter provider %s must only carry an API key slot: %+v", name, p)
 		}
+	}
+}
+
+// Verifies the shipped OpenRouter catalog against the live public API and that
+// stale models are hidden. Skipped by -short.
+func TestOpenRouterLiveCatalog(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network")
+	}
+	rt.mu.Lock()
+	rt.openRouterLive = true
+	rt.mu.Unlock()
+	defer func() { rt.mu.Lock(); rt.openRouterLive = false; rt.mu.Unlock() }()
+
+	openRouterCatalog.Lock()
+	openRouterCatalog.ids, openRouterCatalog.fetched = nil, time.Time{}
+	openRouterCatalog.Unlock()
+
+	ids, err := fetchOpenRouterModelIDs()
+	if err != nil {
+		t.Fatalf("fetch live list: %v", err)
+	}
+	for _, m := range defaultProviderCatalog()["openrouter"].Models {
+		if !ids[m] {
+			t.Errorf("catalog model %q is not served by OpenRouter", m)
+		}
+	}
+	got := liveModels("openrouter", append([]string{"google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free"}, defaultProviderCatalog()["openrouter"].Models...))
+	if len(got) != len(defaultProviderCatalog()["openrouter"].Models) {
+		t.Fatalf("stale models not hidden: %v", got)
 	}
 }
