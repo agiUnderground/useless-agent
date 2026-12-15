@@ -1820,8 +1820,11 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
           break;
       }
       
-      // Calculate new index
+      // Calculate new index. A widened last row has fewer items than columns:
+      // going down from the right column lands on that row's (widened) last item.
       targetIndex = targetRow * cols + targetCol;
+      const targetRowEnd = Math.min(targetRow * cols + cols, sessionElements.length) - 1;
+      if (targetIndex > targetRowEnd) targetIndex = targetRowEnd;
     }
     
     // Make sure target index is valid

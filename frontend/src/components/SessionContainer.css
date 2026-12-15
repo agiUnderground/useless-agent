@@ -47,8 +47,8 @@
 /* Apply golden border when user-assist is active - higher specificity to override selected */
 .session-container.user-assist-active,
 .session-container.selected.user-assist-active {
-  border-color: #e7e9ec !important;
-  box-shadow: 0 0 2px rgba(231, 233, 236, 0.5) !important;
+  border-color: #d4a94a !important;
+  box-shadow: 0 0 0 1px rgba(212, 169, 74, 0.25) !important;
 }
 
 .workspace-scaled-inner .session-container.user-assist-active,
@@ -62,7 +62,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  border: 1.5px solid #e7e9ec;
+  border: 1.5px solid #d4a94a;
   box-sizing: border-box;
   border-radius: inherit;
   pointer-events: none;
@@ -704,6 +704,6 @@
 }
 
 .session-container.user-assist-active::before {
-  border-color: rgba(124, 192, 232, 0.5);
-  box-shadow: 0 0 0 1px rgba(124, 192, 232, 0.12);
+  border-color: rgba(212, 169, 74, 0.55);
+  box-shadow: 0 0 0 1px rgba(212, 169, 74, 0.15);
 }

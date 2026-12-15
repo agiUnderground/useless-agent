@@ -762,54 +762,74 @@ fieldset legend {
   letter-spacing: 0.01em;
 }
 
-/* Calm state language: neutral card, 3px state bar on the left (same marker as
-   the rails), state-coloured label. Only a running task pulses, and only its bar. */
+/* Task state: a neutral card with a state chip in the header. Mint = running,
+   blue = done, red = broken, grey = canceled, slate = queued. Gold is reserved
+   for user-assist (card border + chip + session border + connector). */
 .task-card {
   --state: #7d8591;
+  --state-bg: rgba(125, 133, 145, 0.12);
+  --state-border: rgba(125, 133, 145, 0.32);
   background: #121417;
   border: 1px solid #22262c;
   color: #e7e9ec;
   animation: none;
-  padding-left: 14px;
+  box-shadow: none;
+  padding: 12px;
 }
 
-.task-card::before {
+.task-card::before { content: none; }
+
+.task-card.in-the-queue { --state: #8fa3bf; --state-bg: rgba(143, 163, 191, 0.12); --state-border: rgba(143, 163, 191, 0.34); color: #e7e9ec; border-color: #22262c; }
+.task-card.in-progress  { --state: #5fd3a0; --state-bg: rgba(95, 211, 160, 0.12); --state-border: rgba(95, 211, 160, 0.34); color: #e7e9ec; border-color: #22262c; }
+.task-card.completed    { --state: #7cc0e8; --state-bg: rgba(124, 192, 232, 0.12); --state-border: rgba(124, 192, 232, 0.34); color: #e7e9ec; border-color: #22262c; }
+.task-card.broken       { --state: #e0524f; --state-bg: rgba(224, 82, 79, 0.12); --state-border: rgba(224, 82, 79, 0.36); color: #e7e9ec; border-color: #22262c; }
+.task-card.canceled     { --state: #7d8591; color: #e7e9ec; border-color: #22262c; }
+
+.task-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--state);
+  background: var(--state-bg);
+  border: 1px solid var(--state-border);
+}
+
+.task-status::before {
   content: '';
-  position: absolute;
-  left: -1px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
   background: var(--state);
+  flex-shrink: 0;
 }
 
-.task-card.in-the-queue { --state: #7cc0e8; color: #e7e9ec; border-color: #22262c; }
-.task-card.in-progress { --state: #e3b34c; color: #e7e9ec; border-color: #22262c; }
-.task-card.completed  { --state: #5fd3a0; color: #e7e9ec; border-color: #22262c; }
-.task-card.broken     { --state: #e0524f; color: #e7e9ec; border-color: #22262c; }
-.task-card.canceled   { --state: #7d8591; color: #e7e9ec; border-color: #22262c; }
-
-.task-card.in-progress::before {
-  animation: taskBarPulse 2.4s ease-in-out infinite;
+.task-card.in-progress .task-status::before {
+  animation: taskDotPulse 1.8s ease-in-out infinite;
 }
 
-@keyframes taskBarPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+@keyframes taskDotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
 }
 
 .task-card.user-assist-task {
-  --state: #7cc0e8;
+  --state: #d4a94a;
+  --state-bg: rgba(212, 169, 74, 0.12);
+  --state-border: rgba(212, 169, 74, 0.4);
   color: #e7e9ec;
-  border-color: #2c313a;
+  border-color: rgba(212, 169, 74, 0.55);
+  box-shadow: 0 0 0 1px rgba(212, 169, 74, 0.12);
   animation: none;
 }
 
-.task-status {
-  color: var(--state);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0.02em;
+.inventory-dropdown-ip {
+  color: #7cc0e8;
 }

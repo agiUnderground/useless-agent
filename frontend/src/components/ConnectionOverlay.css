@@ -25,7 +25,7 @@
 }
 
 .connection-path.user-assist-active {
-  stroke: #e7e9ec;
+  stroke: #d4a94a;
 }
 
 .connection-path.pulsating {
@@ -121,13 +121,13 @@
 
 /* User-assist connection line styles */
 .connection-path.user-assist {
-  stroke: #e7e9ec;
+  stroke: #d4a94a;
   stroke-dasharray: 5, 5;
   opacity: 0.84;
 }
 
 .pulse-dot.user-assist {
-  fill: #e7e9ec;
+  fill: #d4a94a;
   animation: userAssistPulseTravel 2.5s linear infinite;
   opacity: 0.84;
 }
