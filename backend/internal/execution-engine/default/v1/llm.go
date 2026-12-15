@@ -7,9 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	actionpkg "useless-agent/internal/action"
 	executionengine "useless-agent/internal/execution-engine"
@@ -96,6 +100,64 @@ var (
 // the whole budget on hidden reasoning), it retries once with thinking
 // disabled and a stricter JSON instruction. When schema is non-nil it is sent
 // to providers that support strict structured output.
+// transientRetryDelays are the waits before retrying an LLM request that failed
+// for a transient reason (DNS lookup failure, dropped connection, rate limit,
+// 5xx). A blip of the resolver must not fail the whole task.
+var transientRetryDelays = []time.Duration{time.Second, 3 * time.Second, 8 * time.Second}
+
+// transientStatusRe matches the HTTP status of an API error as stringified by
+// the client: POST "https://...": 503 Service Unavailable.
+var transientStatusRe = regexp.MustCompile(`"\s*:\s*(429|500|502|503|504)\b`)
+
+// isTransientLLMError reports whether err is a transient network or provider
+// failure that is worth retrying with the same request. Request-shape problems
+// (400, 401, 403, 404), cancellations and exhausted deadlines are not retried.
+func isTransientLLMError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true // "server misbehaving" (SERVFAIL), lookup timeouts, no such host
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	for _, e := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.EPIPE, syscall.EHOSTUNREACH, syscall.ENETUNREACH} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"connection reset", "connection refused", "broken pipe", "unexpected eof", "server misbehaving", "no such host", "temporarily unavailable", "network is unreachable", "tls handshake"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return transientStatusRe.FindString(err.Error()) != ""
+}
+
+// withTransientRetry calls fn and, while it fails with a transient error,
+// retries it after increasing delays (stopping if ctx ends). It returns the
+// last result and error.
+func withTransientRetry[T any](ctx context.Context, label string, fn func() (T, error)) (T, error) {
+	var zero T
+	for attempt := 0; ; attempt++ {
+		res, err := fn()
+		if err == nil || !isTransientLLMError(err) || attempt >= len(transientRetryDelays) {
+			return res, err
+		}
+		delay := transientRetryDelays[attempt]
+		log.Printf("LLM request for %s hit a transient error (%v); retrying in %s (attempt %d/%d)", label, err, delay, attempt+1, len(transientRetryDelays))
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
 func createJSONCompletion(ctx context.Context, llmAccess executionengine.LLM, providerName, modelName, thinkingLevel string, temperature float64, schema json.RawMessage, messages []llm.Message, addTokensAndSendUpdate func(int), label string) (string, error) {
 	client, model, err := llmAccess.Client(providerName, modelName)
 	if err != nil {
@@ -108,15 +170,17 @@ func createJSONCompletion(ctx context.Context, llmAccess executionengine.LLM, pr
 	addTokensAndSendUpdate(estimate.EstimatedTokens)
 
 	compat := false
-	resp, err := client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
-		Model:         model,
-		Temperature:   temperature,
-		MaxTokens:     maxJSONResponseTokens,
-		Messages:      messages,
-		Stream:        false,
-		JSONMode:      true,
-		JSONSchema:    schema,
-		ThinkingLevel: thinkingLevel,
+	resp, err := withTransientRetry(ctx, label, func() (*llm.ChatCompletionResponse, error) {
+		return client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
+			Model:         model,
+			Temperature:   temperature,
+			MaxTokens:     maxJSONResponseTokens,
+			Messages:      messages,
+			Stream:        false,
+			JSONMode:      true,
+			JSONSchema:    schema,
+			ThinkingLevel: thinkingLevel,
+		})
 	})
 	if err != nil {
 		// Retry once with a maximally compatible request: no structured
@@ -124,13 +188,15 @@ func createJSONCompletion(ctx context.Context, llmAccess executionengine.LLM, pr
 		// providers/models that reject response_format or optional parameters.
 		log.Printf("LLM completion failed for %s (%v); retrying with a compatibility request", label, err)
 		compat = true
-		resp, err = client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
-			Model:         model,
-			MaxTokens:     4096,
-			Messages:      messages,
-			Stream:        false,
-			JSONMode:      false,
-			ThinkingLevel: "",
+		resp, err = withTransientRetry(ctx, label+" (compatibility request)", func() (*llm.ChatCompletionResponse, error) {
+			return client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
+				Model:         model,
+				MaxTokens:     4096,
+				Messages:      messages,
+				Stream:        false,
+				JSONMode:      false,
+				ThinkingLevel: "",
+			})
 		})
 		if err != nil {
 			return "", err
@@ -708,7 +774,9 @@ Analyze the current state and previously executed actions, then produce the next
 // retries once with a non-streaming corrective exchange that shows the model
 // its unusable answer and asks for a bare JSON array.
 func streamActionsContent(ctx context.Context, client llm.Client, req *llm.ChatCompletionRequest, messages []llm.Message, addTokensAndSendUpdate func(int)) (string, error) {
-	content, streamErr := streamCompletionContent(ctx, client, req)
+	content, streamErr := withTransientRetry(ctx, "actions", func() (string, error) {
+		return streamCompletionContent(ctx, client, req)
+	})
 	if streamErr == nil && scanJSONValue(content) != "" {
 		return content, nil
 	}
@@ -754,14 +822,16 @@ func streamActionsContent(ctx context.Context, client llm.Client, req *llm.ChatC
 		// support 4k completion tokens; action responses are small.
 		maxTokens = 4096
 	}
-	resp, err := client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
-		Model:         req.Model,
-		Temperature:   0, // omit: some reasoning models reject non-default temperature
-		MaxTokens:     maxTokens,
-		Messages:      retryMessages,
-		Stream:        false,
-		JSONMode:      false,
-		ThinkingLevel: "",
+	resp, err := withTransientRetry(ctx, "actions (compatibility request)", func() (*llm.ChatCompletionResponse, error) {
+		return client.CreateChatCompletion(ctx, &llm.ChatCompletionRequest{
+			Model:         req.Model,
+			Temperature:   0, // omit: some reasoning models reject non-default temperature
+			MaxTokens:     maxTokens,
+			Messages:      retryMessages,
+			Stream:        false,
+			JSONMode:      false,
+			ThinkingLevel: "",
+		})
 	})
 	if err != nil {
 		if streamErr != nil {
