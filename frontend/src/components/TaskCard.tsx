@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import './TaskCard.css';
 
 interface Task {
@@ -36,6 +36,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
   isUserAssistTask,
   sessions = []
 }) => {
+  // Unique ids for the brush-stroke filter/mask (sanitised for use in url(#…)).
+  const brushId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [elapsedTime, setElapsedTime] = useState<string>('00:00:00:00:000');
   const [finalElapsedTime, setFinalElapsedTime] = useState<string | null>(null);
 
@@ -158,7 +160,34 @@ const TaskCard: React.FC<TaskCardProps> = ({
           {/* Sequence number */}
           <span className="task-sequence-number">#{task.sequenceNumber || 0}</span>
           {/* Status */}
-          <span className="task-status">{getStatusDisplay()}</span>
+          <span className="task-status">
+            <svg className="task-status-brush" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <filter id={`${brushId}rough`} x="-5%" y="-25%" width="110%" height="150%">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.8 0.45" numOctaves="2" seed="4" result="n" />
+                  <feDisplacementMap in="SourceGraphic" in2="n" scale="2.8" xChannelSelector="R" yChannelSelector="G" />
+                </filter>
+                <mask id={`${brushId}tex`} maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="24">
+                  <rect width="120" height="24" fill="#fff" />
+                  <g fill="#000">
+                    <path opacity="0.45" d="M6 6.2C30 4.5 62 7.5 114 5.4L114 7C66 9 34 6.2 6 7.8Z" />
+                    <path opacity="0.5" d="M2 12.4C40 10.6 78 13.6 118 11.6L118 12.8C78 14.8 40 11.9 2 13.8Z" />
+                    <path opacity="0.4" d="M9 17.6C44 15.8 74 18.6 116 16.6L116 18C76 20 44 17.1 9 19Z" />
+                    <path opacity="0.3" d="M14 9.4C50 8 90 10.2 108 9.2L108 10C88 11 50 9 14 10.2Z" />
+                    <ellipse opacity="0.5" cx="6" cy="12" rx="2.4" ry="1.1" />
+                    <ellipse opacity="0.5" cx="114" cy="9" rx="2.2" ry="1" />
+                    <ellipse opacity="0.35" cx="60" cy="20.5" rx="5" ry="0.7" />
+                  </g>
+                </mask>
+              </defs>
+              <path
+                filter={`url(#${brushId}rough)`}
+                mask={`url(#${brushId}tex)`}
+                d="M2 8.5C12 4.5 24 9.5 38 6.2C52 3 66 1.8 80 5.6C92 8.8 106 8.4 118 4.6L118.5 16.5C106 21 94 17.4 80 20.4C66 23.4 52 23.2 38 19.2C24 15.2 12 22.4 2.5 18.4Z"
+              />
+            </svg>
+            <span className="task-status-label">{getStatusDisplay()}</span>
+          </span>
         </div>
         <div className="task-header-controls">
           {/* Session window icon for all tasks with session ID */}
