@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ExecutionEngineOption } from '../api';
 import './ChatFieldset.css';
 
 interface ModelOption {
   id: string;
   provider: string;
   hasCredentials: boolean;
+  free?: boolean;
   thinkingLevels?: string[];
   defaultThinkingLevel?: string;
 }
@@ -40,6 +42,10 @@ interface ChatFieldsetProps {
   onSelectModel?: (modelId: string, provider: string) => void;
   selectedThinkingLevel?: string;
   onSelectThinkingLevel?: (level: string) => void;
+  availableEngines?: ExecutionEngineOption[];
+  selectedEngineName?: string;
+  selectedEngineVersion?: string;
+  onSelectEngine?: (name: string, version: string) => void;
 }
 
 const ChatFieldset: React.FC<ChatFieldsetProps> = ({
@@ -57,24 +63,34 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
   selectedModel = '',
   onSelectModel,
   selectedThinkingLevel = '',
-  onSelectThinkingLevel
+  onSelectThinkingLevel,
+  availableEngines = [],
+  selectedEngineName = '',
+  selectedEngineVersion = '',
+  onSelectEngine
 }) => {
   const [message, setMessage] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelSelectorRef = useRef<HTMLDivElement>(null);
+  const engineSelectorRef = useRef<HTMLDivElement>(null);
 
-  // Close model dropdown when clicking outside or pressing Escape
+  // Close model/engine dropdowns when clicking outside or pressing Escape
   useEffect(() => {
-    if (!modelMenuOpen) return;
+    if (!modelMenuOpen && !engineMenuOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       if (modelSelectorRef.current && !modelSelectorRef.current.contains(e.target as Node)) {
         setModelMenuOpen(false);
+      }
+      if (engineSelectorRef.current && !engineSelectorRef.current.contains(e.target as Node)) {
+        setEngineMenuOpen(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setModelMenuOpen(false);
+        setEngineMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -83,7 +99,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [modelMenuOpen]);
+  }, [modelMenuOpen, engineMenuOpen]);
 
   // Handle message submission
   const handleSubmit = async (e?: React.FormEvent) => {
@@ -212,8 +228,69 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
         </div>
       </div>
 
-      {/* Model selector positioned below Settings and Session */}
-      <div className="model-selector-wrapper" ref={modelSelectorRef}>
+      {/* Execution engine + model selectors positioned below Settings and Session */}
+      <div className="chat-selectors">
+        {/* Execution engine selector, placed left of the model selector */}
+        <div className="engine-selector-wrapper" ref={engineSelectorRef}>
+          <button
+            type="button"
+            className="model-selector-button engine-selector-button"
+            id="executionEngineSelectorBtn"
+            onClick={() => setEngineMenuOpen(prev => !prev)}
+            title={
+              selectedEngineName
+                ? `Selected execution engine: ${selectedEngineName} v${selectedEngineVersion}`
+                : 'Select execution engine'
+            }
+          >
+            <span className="model-selector-label">
+              {selectedEngineName
+                ? `${selectedEngineName} · v${selectedEngineVersion}`
+                : 'Engine'}
+            </span>
+            <span className="model-selector-caret">{engineMenuOpen ? '▲' : '▼'}</span>
+          </button>
+
+          {engineMenuOpen && (
+            <div className="model-dropdown-menu engine-dropdown-menu" role="listbox" aria-label="Available execution engines">
+              <div className="model-dropdown-list">
+                {availableEngines.length === 0 ? (
+                  <div className="model-dropdown-empty">No engines available</div>
+                ) : (
+                  availableEngines.map(engine => {
+                    const isSelected =
+                      engine.name === selectedEngineName &&
+                      (!selectedEngineVersion || engine.version === selectedEngineVersion);
+                    return (
+                      <button
+                        key={`${engine.name}:${engine.version}`}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`model-dropdown-item ${isSelected ? 'selected' : ''}`}
+                        title={engine.description || `${engine.name} v${engine.version}`}
+                        onClick={() => {
+                          if (onSelectEngine) {
+                            onSelectEngine(engine.name, engine.version);
+                          }
+                          setEngineMenuOpen(false);
+                        }}
+                      >
+                        <span className="model-item-main">
+                          <span className="model-item-name">{engine.name}</span>
+                          <span className="model-item-provider">v{engine.version}</span>
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Model selector */}
+        <div className="model-selector-wrapper" ref={modelSelectorRef}>
         {(() => {
           const currentModelObj = availableModels.find(m => m.id === selectedModel);
           const thinkingLevels = currentModelObj?.thinkingLevels || [];
@@ -241,6 +318,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                     ? `${selectedModel}${activeThinkingLevel ? ` · ${activeThinkingLevel}` : ''}`
                     : 'Model'}
                 </span>
+                {currentModelObj?.free && <span className="model-free-badge">FREE</span>}
                 <span className="model-selector-caret">{modelMenuOpen ? '▲' : '▼'}</span>
               </button>
 
@@ -251,7 +329,11 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                       <div className="model-dropdown-empty">No models available</div>
                     ) : (
                       [...availableModels]
-                        .sort((a, b) => Number(b.hasCredentials) - Number(a.hasCredentials))
+                        .sort(
+                          (a, b) =>
+                            Number(b.hasCredentials) - Number(a.hasCredentials) ||
+                            Number(b.free ?? false) - Number(a.free ?? false)
+                        )
                         .map(m => {
                           const isSelected = m.id === selectedModel;
                           return (
@@ -281,6 +363,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
                                 <span className="model-item-name">{m.id}</span>
                                 <span className="model-item-provider">{m.provider}</span>
                               </span>
+                              {m.free && <span className="model-free-badge">FREE</span>}
                               {!m.hasCredentials && (
                                 <span className="model-no-creds-badge">no creds</span>
                               )}
@@ -317,6 +400,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
             </>
           );
         })()}
+        </div>
       </div>
       
       {/* Message textarea */}

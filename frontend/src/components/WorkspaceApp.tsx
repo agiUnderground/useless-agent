@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import '../App.css';
 import { CONFIG } from '../config';
-import { PersistedSession, PersistedTask, InventoryServer } from '../api';
+import { PersistedSession, PersistedTask, InventoryServer, ExecutionEngineOption } from '../api';
 import SessionContainer from './SessionContainer';
 import Toolbar from './Toolbar';
 import SettingsPanel from './SettingsPanel';
@@ -28,6 +28,7 @@ interface ModelOption {
   id: string;
   provider: string;
   hasCredentials: boolean;
+  free?: boolean;
   thinkingLevels?: string[];
   defaultThinkingLevel?: string;
 }
@@ -38,6 +39,8 @@ interface Task {
   message: string;
   model?: string;
   thinkingLevel?: string;
+  executionEngine?: string;
+  executionEngineVersion?: string;
   sessionId?: string;
   sessionIp?: string; // Store the IP directly to preserve session info
   sequenceNumber?: number;
@@ -75,6 +78,14 @@ export interface WorkspaceAppProps {
     modelId: string;
     provider: string;
     thinkingLevel: string;
+  }) => void;
+  initialEngineSelection?: {
+    name: string;
+    version: string;
+  } | null;
+  onEngineSelectionChange?: (selection: {
+    name: string;
+    version: string;
   }) => void;
   onZoomOut: () => void;
   /** Saves a finished session recording on the backend. */
@@ -116,6 +127,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
   onUserAssistTaskIdChange,
   initialModelSelection = null,
   onModelSelectionChange,
+  initialEngineSelection = null,
+  onEngineSelectionChange,
   onZoomOut,
   onSaveRecording,
   onPersistState,
@@ -156,6 +169,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
       message: t.message,
       model: t.model,
       thinkingLevel: t.thinkingLevel,
+      executionEngine: t.executionEngine,
+      executionEngineVersion: t.executionEngineVersion,
       sessionId: t.sessionId,
       sessionIp: t.sessionIp,
       sequenceNumber: t.sequenceNumber,
@@ -209,6 +224,12 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
   const [selectedModel, setSelectedModel] = useState<string>(initialModelSelection?.modelId || '');
   const [selectedProvider, setSelectedProvider] = useState<string>(initialModelSelection?.provider || '');
   const [selectedThinkingLevel, setSelectedThinkingLevel] = useState<string>(initialModelSelection?.thinkingLevel || '');
+  const [availableEngines, setAvailableEngines] = useState<ExecutionEngineOption[]>([]);
+  const [selectedEngine, setSelectedEngine] = useState<{ name: string; version: string }>(
+    initialEngineSelection ? { ...initialEngineSelection } : { name: 'Default', version: '1' }
+  );
+  const selectedEngineName = selectedEngine.name;
+  const selectedEngineVersion = selectedEngine.version;
 
   // Keep the selected LLM model per workspace so it survives WorkspaceApp remounts.
   useEffect(() => {
@@ -220,6 +241,13 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
       });
     }
   }, [onModelSelectionChange, selectedModel, selectedProvider, selectedThinkingLevel]);
+
+  // Keep the selected execution engine per workspace so it survives remounts.
+  useEffect(() => {
+    if (onEngineSelectionChange && selectedEngineName) {
+      onEngineSelectionChange({ name: selectedEngineName, version: selectedEngineVersion });
+    }
+  }, [onEngineSelectionChange, selectedEngine, selectedEngineName, selectedEngineVersion]);
 
   const mainContentRef = useRef<HTMLDivElement>(null);
   const spaceKeyPressedRef = useRef<boolean>(false);
@@ -250,6 +278,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
         message: string;
         model?: string;
         thinkingLevel?: string;
+        executionEngine?: string;
+        executionEngineVersion?: string;
         sessionId?: string;
         createdAt?: string | number;
       }> = Array.isArray(state?.tasks) ? state.tasks : [];
@@ -277,13 +307,17 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
             if (
               existing.status !== st.status ||
               (st.model && existing.model !== st.model) ||
-              (st.thinkingLevel && existing.thinkingLevel !== st.thinkingLevel)
+              (st.thinkingLevel && existing.thinkingLevel !== st.thinkingLevel) ||
+              (st.executionEngine && existing.executionEngine !== st.executionEngine) ||
+              (st.executionEngineVersion && existing.executionEngineVersion !== st.executionEngineVersion)
             ) {
               next[idx] = {
                 ...existing,
                 status: st.status,
                 model: st.model || existing.model,
                 thinkingLevel: st.thinkingLevel || existing.thinkingLevel,
+                executionEngine: st.executionEngine || existing.executionEngine,
+                executionEngineVersion: st.executionEngineVersion || existing.executionEngineVersion,
                 completedAt: isTerminal ? existing.completedAt || Date.now() : undefined,
               };
               changed = true;
@@ -296,6 +330,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
               message: st.message || '(Running task)',
               model: st.model,
               thinkingLevel: st.thinkingLevel,
+              executionEngine: st.executionEngine,
+              executionEngineVersion: st.executionEngineVersion,
               sessionId: sessionId,
               sessionIp: sessionIp,
               sequenceNumber: maxSeq,
@@ -358,6 +394,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
         message: t.message,
         model: t.model,
         thinkingLevel: t.thinkingLevel,
+        executionEngine: t.executionEngine,
+        executionEngineVersion: t.executionEngineVersion,
         sequenceNumber: t.sequenceNumber,
         createdAt: t.createdAt,
         completedAt: t.completedAt,
@@ -454,6 +492,53 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
     };
   }, [selectedSessionId, sessions]);
 
+  // Fetch available execution engines from the currently selected connected session
+  useEffect(() => {
+    const selectedSession = sessions.find(s => s.id === selectedSessionId);
+    if (!selectedSession || !selectedSession.isConnected) {
+      return;
+    }
+
+    let cancelled = false;
+    fetch(CONFIG.getHttpUrl(selectedSession.ip, '/execution-engines'))
+      .then(res => {
+        if (!res.ok) throw new Error(`Failed to fetch execution engines: ${res.statusText}`);
+        return res.json();
+      })
+      .then(data => {
+        if (cancelled) return;
+        const engines: ExecutionEngineOption[] = Array.isArray(data.engines) ? data.engines : [];
+        if (engines.length === 0) return;
+        setAvailableEngines(engines);
+
+        setSelectedEngine(prev => {
+          const exact = engines.find(e => e.name === prev.name && e.version === prev.version);
+          if (exact) {
+            return prev;
+          }
+          const sameName = engines.find(e => e.name === prev.name);
+          if (sameName) {
+            return { name: prev.name, version: sameName.version };
+          }
+          const def =
+            engines.find(e => e.isDefault) ||
+            engines.find(e => e.name === data.defaultEngine) ||
+            engines[0];
+          if (def) {
+            return { name: def.name, version: def.version };
+          }
+          return prev;
+        });
+      })
+      .catch(err => {
+        console.error('Error fetching execution engines:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSessionId, sessions]);
+
   const handleSelectModel = (modelId: string, provider: string) => {
     setSelectedModel(modelId);
     setSelectedProvider(provider);
@@ -463,6 +548,10 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
 
   const handleSelectThinkingLevel = (level: string) => {
     setSelectedThinkingLevel(level);
+  };
+
+  const handleSelectEngine = (name: string, version: string) => {
+    setSelectedEngine({ name, version });
   };
   
   // Monitor task status changes to deactivate user-assist
@@ -797,6 +886,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
         message: message,
         model: selectedModel || undefined,
         thinkingLevel: selectedThinkingLevel || undefined,
+        executionEngine: selectedEngineName || undefined,
+        executionEngineVersion: selectedEngineVersion || undefined,
         sessionId: selectedSessionId,
         sessionIp: selectedSession?.ip, // Store the IP directly
         createdAt: Date.now(),
@@ -829,7 +920,9 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
             sessionId: selectedSessionId,
             model: selectedModel || undefined,
             provider: selectedProvider || undefined,
-            thinkingLevel: selectedThinkingLevel || undefined
+            thinkingLevel: selectedThinkingLevel || undefined,
+            executionEngine: selectedEngineName || undefined,
+            executionEngineVersion: selectedEngineVersion || undefined
           })
         });
         
@@ -852,6 +945,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
                     id: firstEntry.taskId,
                     model: firstEntry.model || task.model,
                     thinkingLevel: firstEntry.thinkingLevel || task.thinkingLevel,
+                    executionEngine: firstEntry.executionEngine || task.executionEngine,
+                    executionEngineVersion: firstEntry.executionEngineVersion || task.executionEngineVersion,
                     isPlaceholder: false
                   }
                 : task
@@ -1059,6 +1154,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
           const taskMessage = taskData.message || data.message;
           const taskModel = taskData.model || data.model;
           const taskThinkingLevel = taskData.thinkingLevel || data.thinkingLevel;
+          const taskExecutionEngine = taskData.executionEngine || data.executionEngine;
+          const taskExecutionEngineVersion = taskData.executionEngineVersion || data.executionEngineVersion;
           
           if (!taskId || !taskStatus) {
             console.error('Invalid task update received:', data);
@@ -1091,7 +1188,15 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
               
               const updatedTasks = prevTasks.map(t =>
                 t.id === taskId
-                  ? { ...t, status: taskStatus, completedAt: completionTime, model: taskModel || t.model, thinkingLevel: taskThinkingLevel || t.thinkingLevel }
+                  ? {
+                      ...t,
+                      status: taskStatus,
+                      completedAt: completionTime,
+                      model: taskModel || t.model,
+                      thinkingLevel: taskThinkingLevel || t.thinkingLevel,
+                      executionEngine: taskExecutionEngine || t.executionEngine,
+                      executionEngineVersion: taskExecutionEngineVersion || t.executionEngineVersion,
+                    }
                   : t
               );
               
@@ -1114,7 +1219,16 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
                 console.log(`Updating placeholder task ${placeholderTask.id} to real ID ${taskId}`);
                 return prevTasks.map(t =>
                   t.id === placeholderTask.id
-                    ? { ...t, id: taskId, status: taskStatus, model: taskModel || t.model, thinkingLevel: taskThinkingLevel || t.thinkingLevel, isPlaceholder: false }
+                    ? {
+                        ...t,
+                        id: taskId,
+                        status: taskStatus,
+                        model: taskModel || t.model,
+                        thinkingLevel: taskThinkingLevel || t.thinkingLevel,
+                        executionEngine: taskExecutionEngine || t.executionEngine,
+                        executionEngineVersion: taskExecutionEngineVersion || t.executionEngineVersion,
+                        isPlaceholder: false,
+                      }
                     : t
                 );
               } else {
@@ -1126,6 +1240,8 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
                   message: taskMessage,
                   model: taskModel,
                   thinkingLevel: taskThinkingLevel,
+                  executionEngine: taskExecutionEngine,
+                  executionEngineVersion: taskExecutionEngineVersion,
                   sessionId: session.id,
                   sessionIp: session.ip, // Store the IP directly
                   createdAt: Date.now(),
@@ -2015,6 +2131,10 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
           onSelectModel={handleSelectModel}
           selectedThinkingLevel={selectedThinkingLevel}
           onSelectThinkingLevel={handleSelectThinkingLevel}
+          availableEngines={availableEngines}
+          selectedEngineName={selectedEngineName}
+          selectedEngineVersion={selectedEngineVersion}
+          onSelectEngine={handleSelectEngine}
           inventoryServers={inventoryServers}
           workspaceId={workspaceId}
         />

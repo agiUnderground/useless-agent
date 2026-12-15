@@ -155,12 +155,14 @@ func broadcastJSON(label string, payload interface{}) {
 }
 
 // SendTaskUpdate sends a task update to all WebSocket clients
-func SendTaskUpdate(taskID, status, message, model, thinkingLevel string) {
+func SendTaskUpdate(taskID, status, message, model, thinkingLevel, executionEngine, executionEngineVersion string) {
 	update := map[string]interface{}{
-		"type":    "taskUpdate",
-		"taskId":  taskID,
-		"status":  status,
-		"message": message,
+		"type":                   "taskUpdate",
+		"taskId":                 taskID,
+		"status":                 status,
+		"message":                message,
+		"executionEngine":        executionEngine,
+		"executionEngineVersion": executionEngineVersion,
 	}
 	if model != "" {
 		update["model"] = model

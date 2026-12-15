@@ -171,12 +171,28 @@
   transition: flex 0.3s ease;
 }
 
+.chat-selectors {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  margin-bottom: 6px;
+  z-index: 30;
+}
+
+.engine-selector-wrapper {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 31;
+}
+
 /* Model selector positioned below Settings and Session */
 .model-selector-wrapper {
   position: relative;
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 6px;
   z-index: 30;
 }
 
@@ -194,6 +210,16 @@
   cursor: pointer;
   max-width: 170px;
   transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.engine-selector-button {
+  max-width: 150px;
+}
+
+.model-dropdown-menu.engine-dropdown-menu {
+  width: 210px;
+  right: auto;
+  left: 0;
 }
 
 .model-selector-button:hover {
@@ -357,6 +383,21 @@
   border: 1px solid #555;
   border-radius: 3px;
   padding: 1px 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.model-free-badge {
+  margin-left: 6px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #0b1a0d;
+  background: linear-gradient(180deg, #8fe3a0, #5fc97a);
+  border: 1px solid rgba(76, 175, 80, 0.85);
+  border-radius: 3px;
+  padding: 1px 4px;
+  vertical-align: middle;
   white-space: nowrap;
   flex-shrink: 0;
 }

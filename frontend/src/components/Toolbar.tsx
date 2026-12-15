@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ChatFieldset from './ChatFieldset';
 import TasksSection from './TasksSection';
-import { InventoryServer } from '../api';
+import { InventoryServer, ExecutionEngineOption } from '../api';
 import './Toolbar.css';
 
 interface ModelOption {
@@ -51,6 +51,10 @@ interface ToolbarProps {
   onSelectModel?: (modelId: string, provider: string) => void;
   selectedThinkingLevel?: string;
   onSelectThinkingLevel?: (level: string) => void;
+  availableEngines?: ExecutionEngineOption[];
+  selectedEngineName?: string;
+  selectedEngineVersion?: string;
+  onSelectEngine?: (name: string, version: string) => void;
   inventoryServers?: InventoryServer[];
   workspaceId?: string;
 }
@@ -79,6 +83,10 @@ const Toolbar: React.FC<ToolbarProps> = ({
   onSelectModel,
   selectedThinkingLevel = '',
   onSelectThinkingLevel,
+  availableEngines = [],
+  selectedEngineName = '',
+  selectedEngineVersion = '',
+  onSelectEngine,
   inventoryServers = [],
   workspaceId
 }) => {
@@ -444,6 +452,10 @@ const Toolbar: React.FC<ToolbarProps> = ({
         onSelectModel={onSelectModel}
         selectedThinkingLevel={selectedThinkingLevel}
         onSelectThinkingLevel={onSelectThinkingLevel}
+        availableEngines={availableEngines}
+        selectedEngineName={selectedEngineName}
+        selectedEngineVersion={selectedEngineVersion}
+        onSelectEngine={onSelectEngine}
       />
     </div>
   );

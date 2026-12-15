@@ -139,13 +139,13 @@ func registerBuiltinActions(r *Registry) {
 	})
 	r.Register(Definition{
 		Code:        CodeNop,
-		Name:        "nop",
-		Description: "wait d seconds",
+		Name:        "wait",
+		Description: "wait d seconds (does not complete the subtask; use st when done)",
 		ExampleJSON: `{"i":12,"a":"w","d":3}`,
 		Execute:     execNop,
 		FormatArgs: func(a *Action) string {
 			if a.Dur > 0 {
-				return fmt.Sprintf("duration=%ds", a.Dur)
+				return fmt.Sprintf("duration=%gs", a.Dur)
 			}
 			return ""
 		},
@@ -165,6 +165,11 @@ func registerBuiltinActions(r *Registry) {
 		ExampleJSON: `{"i":14,"a":"st"}`,
 		Execute:     execStopIteration,
 	})
+
+	// Common alternate names models use for the compact codes.
+	r.RegisterAlias("stop", CodeStopIteration)
+	r.RegisterAlias("stop_iteration", CodeStopIteration)
+	r.RegisterAlias("nop", CodeNop)
 }
 
 func execMouseMove(_ *ExecutionContext, a *Action) (ExecutionResult, error) {
@@ -238,7 +243,7 @@ func execKeyUp(_ *ExecutionContext, a *Action) (ExecutionResult, error) {
 
 func execNop(_ *ExecutionContext, a *Action) (ExecutionResult, error) {
 	if a.Dur > 0 {
-		time.Sleep(time.Duration(a.Dur) * time.Second)
+		time.Sleep(time.Duration(a.Dur * float64(time.Second)))
 	}
 	return ExecutionResult{}, nil
 }

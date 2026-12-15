@@ -23,6 +23,13 @@ var (
 	ErrCannotDeleteLast = errors.New("cannot delete default or last workspace")
 )
 
+// Task statuses persisted in workspace_tasks. Kept in sync with
+// internal/task and internal/execution-engine.
+const (
+	workspaceTaskStatusQueued     = "in-the-queue"
+	workspaceTaskStatusInProgress = "in-progress"
+)
+
 const SessionTTL = 7 * 24 * time.Hour
 
 type User struct {
@@ -48,16 +55,18 @@ type WorkspaceSession struct {
 }
 
 type WorkspaceTask struct {
-	ID             string `json:"id"`
-	SessionID      string `json:"sessionId,omitempty"`
-	SessionIP      string `json:"sessionIp,omitempty"`
-	Status         string `json:"status"`
-	Message        string `json:"message"`
-	Model          string `json:"model,omitempty"`
-	ThinkingLevel  string `json:"thinkingLevel,omitempty"`
-	SequenceNumber int    `json:"sequenceNumber,omitempty"`
-	CreatedAt      int64  `json:"createdAt,omitempty"`
-	CompletedAt    int64  `json:"completedAt,omitempty"`
+	ID                     string `json:"id"`
+	SessionID              string `json:"sessionId,omitempty"`
+	SessionIP              string `json:"sessionIp,omitempty"`
+	Status                 string `json:"status"`
+	Message                string `json:"message"`
+	Model                  string `json:"model,omitempty"`
+	ThinkingLevel          string `json:"thinkingLevel,omitempty"`
+	ExecutionEngine        string `json:"executionEngine,omitempty"`
+	ExecutionEngineVersion string `json:"executionEngineVersion,omitempty"`
+	SequenceNumber         int    `json:"sequenceNumber,omitempty"`
+	CreatedAt              int64  `json:"createdAt,omitempty"`
+	CompletedAt            int64  `json:"completedAt,omitempty"`
 }
 
 type WorkspaceWithState struct {
@@ -199,6 +208,8 @@ func InitDB(dbPath string) error {
 		message TEXT NOT NULL,
 		model TEXT NOT NULL DEFAULT '',
 		thinking_level TEXT NOT NULL DEFAULT '',
+		execution_engine TEXT NOT NULL DEFAULT '',
+		execution_engine_version TEXT NOT NULL DEFAULT '',
 		sequence_number INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL DEFAULT 0,
 		completed_at INTEGER NOT NULL DEFAULT 0,
@@ -232,6 +243,8 @@ func InitDB(dbPath string) error {
 		`ALTER TABLE workspaces ADD COLUMN network_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE inventory_servers ADD COLUMN is_disposable INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE inventory_servers ADD COLUMN container_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE workspace_tasks ADD COLUMN execution_engine TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE workspace_tasks ADD COLUMN execution_engine_version TEXT NOT NULL DEFAULT '';`,
 	}
 	for _, m := range migrations {
 		_, _ = conn.Exec(m) // ignore "duplicate column name" errors
@@ -470,6 +483,22 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 		workspaces = append(workspaces, ws)
 	}
 
+	// The Default workspace is a scratch space: when the user logs in, clear
+	// finished tasks (completed, broken, canceled) and keep only tasks that are
+	// still queued or in progress.
+	for i := range workspaces {
+		if !workspaces[i].IsDefault {
+			continue
+		}
+		if _, err := conn.Exec(
+			`DELETE FROM workspace_tasks WHERE workspace_id = ? AND status NOT IN (?, ?)`,
+			workspaces[i].ID, workspaceTaskStatusQueued, workspaceTaskStatusInProgress,
+		); err != nil {
+			return nil, err
+		}
+		break
+	}
+
 	for i := range workspaces {
 		wsID := workspaces[i].ID
 		sRows, err := conn.Query(`
@@ -495,7 +524,7 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 		_ = sRows.Close()
 
 		tRows, err := conn.Query(`
-			SELECT id, session_id, session_ip, status, message, model, thinking_level, sequence_number, created_at, completed_at
+			SELECT id, session_id, session_ip, status, message, model, thinking_level, execution_engine, execution_engine_version, sequence_number, created_at, completed_at
 			FROM workspace_tasks
 			WHERE workspace_id = ?
 			ORDER BY sequence_number ASC, created_at ASC
@@ -507,7 +536,8 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 			var t WorkspaceTask
 			if err := tRows.Scan(
 				&t.ID, &t.SessionID, &t.SessionIP, &t.Status, &t.Message,
-				&t.Model, &t.ThinkingLevel, &t.SequenceNumber, &t.CreatedAt, &t.CompletedAt,
+				&t.Model, &t.ThinkingLevel, &t.ExecutionEngine, &t.ExecutionEngineVersion,
+				&t.SequenceNumber, &t.CreatedAt, &t.CompletedAt,
 			); err != nil {
 				_ = tRows.Close()
 				return nil, err
@@ -644,9 +674,9 @@ func SaveWorkspaceState(userID, workspaceID string, sessions []WorkspaceSession,
 	for _, t := range tasks {
 		if _, err := tx.Exec(`
 			INSERT OR REPLACE INTO workspace_tasks
-			(id, workspace_id, session_id, session_ip, status, message, model, thinking_level, sequence_number, created_at, completed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, t.ID, workspaceID, t.SessionID, t.SessionIP, t.Status, t.Message, t.Model, t.ThinkingLevel, t.SequenceNumber, t.CreatedAt, t.CompletedAt); err != nil {
+			(id, workspace_id, session_id, session_ip, status, message, model, thinking_level, execution_engine, execution_engine_version, sequence_number, created_at, completed_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, t.ID, workspaceID, t.SessionID, t.SessionIP, t.Status, t.Message, t.Model, t.ThinkingLevel, t.ExecutionEngine, t.ExecutionEngineVersion, t.SequenceNumber, t.CreatedAt, t.CompletedAt); err != nil {
 			return err
 		}
 	}

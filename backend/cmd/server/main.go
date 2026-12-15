@@ -63,6 +63,7 @@ func main() {
 	mux.HandleFunc("/mouse-click", mouse.MouseClickHandler)
 	mux.HandleFunc("/llm-input", httpHandlers.LLMInputHandler)
 	mux.HandleFunc("/models", httpHandlers.ModelsHandler)
+	mux.HandleFunc("/execution-engines", httpHandlers.ExecutionEnginesHandler)
 	mux.HandleFunc("/artifacts", httpHandlers.ArtifactsHandler)
 	mux.HandleFunc("/artifacts/", httpHandlers.ArtifactDownloadHandler)
 	mux.HandleFunc("/video2", httpHandlers.Video2Handler)

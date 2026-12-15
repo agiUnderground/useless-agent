@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -58,14 +59,15 @@ type Message struct {
 
 // ChatCompletionRequest represents a chat completion request
 type ChatCompletionRequest struct {
-	Model           string    `json:"model"`
-	Temperature     float64   `json:"temperature,omitempty"`
-	PresencePenalty float64   `json:"presence_penalty,omitempty"`
-	MaxTokens       int       `json:"max_tokens,omitempty"`
-	Messages        []Message `json:"messages"`
-	Stream          bool      `json:"stream,omitempty"`
-	JSONMode        bool      `json:"json_mode,omitempty"`
-	ThinkingLevel   string    `json:"thinking_level,omitempty"`
+	Model           string          `json:"model"`
+	Temperature     float64         `json:"temperature,omitempty"`
+	PresencePenalty float64         `json:"presence_penalty,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	Messages        []Message       `json:"messages"`
+	Stream          bool            `json:"stream,omitempty"`
+	JSONMode        bool            `json:"json_mode,omitempty"`
+	JSONSchema      json.RawMessage `json:"json_schema,omitempty"` // Optional strict schema for providers with structured output
+	ThinkingLevel   string          `json:"thinking_level,omitempty"`
 }
 
 // ChatCompletionResponse represents a chat completion response

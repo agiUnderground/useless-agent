@@ -40,9 +40,10 @@ var (
 
 // ProviderCredentials holds credentials and model list for a single provider
 type ProviderCredentials struct {
-	APIKey  string   `json:"apiKey"`
-	BaseURL string   `json:"baseUrl,omitempty"`
-	Models  []string `json:"models,omitempty"`
+	APIKey     string   `json:"apiKey"`
+	BaseURL    string   `json:"baseUrl,omitempty"`
+	Models     []string `json:"models,omitempty"`
+	FreeModels []string `json:"freeModels,omitempty"`
 }
 
 // LoggingConfig controls persistent session logging
@@ -70,6 +71,7 @@ type ModelInfo struct {
 	ID                   string   `json:"id"`
 	Provider             string   `json:"provider"`
 	HasCredentials       bool     `json:"hasCredentials"`
+	Free                 bool     `json:"free,omitempty"`
 	ThinkingLevels       []string `json:"thinkingLevels,omitempty"`
 	DefaultThinkingLevel string   `json:"defaultThinkingLevel,omitempty"`
 }
@@ -90,9 +92,9 @@ func ThinkingLevelsForModel(model string) []string {
 		return []string{"low", "medium", "high", "max"}
 	case "deepseek-reasoner":
 		return []string{"low", "medium", "high"}
-	case "glm-5.3":
+	case "glm-5.3", "glm-5.3-flash":
 		return []string{"low", "medium", "high"}
-	case "qwen4-max":
+	case "qwen4-max", "qwen3.8-flash":
 		return []string{"low", "medium", "high"}
 	case "MiniMax-M3.1":
 		return []string{"low", "medium", "high"}
@@ -125,7 +127,7 @@ type runtimeConfig struct {
 var rt = &runtimeConfig{
 	loggingEnabled: true,
 	providers:      make(map[string]ProviderCredentials),
-	providerOrder:  []string{"deepseek", "zai", "gemini", "openai", "anthropic", "qwen", "minimax"},
+	providerOrder:  []string{"deepseek", "zai", "gemini", "openai", "anthropic", "qwen", "minimax", "groq", "openrouter"},
 }
 
 func defaultProviderCatalog() map[string]ProviderCredentials {
@@ -135,12 +137,14 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 			Models:  []string{"deepseek-flash", "deepseek-chat", "deepseek-reasoner"},
 		},
 		"zai": {
-			BaseURL: "https://api.z.ai/api/paas/v4",
-			Models:  []string{"glm-5.3", "glm-5.3-flash"},
+			BaseURL:    "https://api.z.ai/api/paas/v4",
+			Models:     []string{"glm-5.3", "glm-5.3-flash", "glm-4-flash"},
+			FreeModels: []string{"glm-5.3-flash", "glm-4-flash"},
 		},
 		"gemini": {
-			BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-			Models:  []string{"gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"},
+			BaseURL:    "https://generativelanguage.googleapis.com/v1beta/openai/",
+			Models:     []string{"gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"},
+			FreeModels: []string{"gemini-2.5-flash"},
 		},
 		"openai": {
 			BaseURL: "https://api.openai.com/v1",
@@ -151,12 +155,23 @@ func defaultProviderCatalog() map[string]ProviderCredentials {
 			Models:  []string{"claude-sonnet-5-5", "claude-opus-4-6"},
 		},
 		"qwen": {
-			BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-			Models:  []string{"qwen4-max", "qwen-vl-max"},
+			BaseURL:    "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+			Models:     []string{"qwen4-max", "qwen-vl-max", "qwen3.8-flash"},
+			FreeModels: []string{"qwen3.8-flash"},
 		},
 		"minimax": {
 			BaseURL: "https://api.minimax.io/v1",
 			Models:  []string{"MiniMax-M3.1-Flash", "MiniMax-M3.1"},
+		},
+		"groq": {
+			BaseURL:    "https://api.groq.com/openai/v1",
+			Models:     []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
+			FreeModels: []string{"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"},
+		},
+		"openrouter": {
+			BaseURL:    "https://openrouter.ai/api/v1",
+			Models:     []string{"deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"},
+			FreeModels: []string{"deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"},
 		},
 	}
 }
@@ -249,6 +264,9 @@ func LoadConfig() error {
 				}
 				if len(pcfg.Models) > 0 {
 					existing.Models = pcfg.Models
+				}
+				if len(pcfg.FreeModels) > 0 {
+					existing.FreeModels = pcfg.FreeModels
 				}
 				rt.providers[name] = existing
 			}
@@ -380,6 +398,7 @@ func GetAvailableModels() []ModelInfo {
 				ID:                   m,
 				Provider:             name,
 				HasCredentials:       hasCreds,
+				Free:                 isFreeModel(p.FreeModels, m),
 				ThinkingLevels:       levels,
 				DefaultThinkingLevel: defaultLevel,
 			}
@@ -391,6 +410,16 @@ func GetAvailableModels() []ModelInfo {
 		}
 	}
 	return append(withCreds, withoutCreds...)
+}
+
+// isFreeModel reports whether model is listed as free for a provider.
+func isFreeModel(freeModels []string, model string) bool {
+	for _, fm := range freeModels {
+		if strings.EqualFold(strings.TrimSpace(fm), strings.TrimSpace(model)) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSessionLoggingEnabled returns whether persistent session log files are enabled

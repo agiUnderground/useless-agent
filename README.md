@@ -33,15 +33,21 @@ Currently supported llm providers:
 * `Anthropic` (`anthropic`)
 * `Qwen.AI` (`qwen`)
 * `MiniMax` (`minimax`)
+* `Groq` (`groq`) — free tier
+* `OpenRouter` (`openrouter`) — models with the `:free` suffix
 
 Currently supported models:
 * DeepSeek: `deepseek-flash`, `deepseek-v4-pro`
-* Z.AI: `glm-5.3`, `glm-5.3-flash`, `glm-5.3-flashx`, `glm-5.2`, `glm-4.7-flash`
-* Google Gemini: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-argon`
+* Z.AI: `glm-5.3`, `glm-5.3-flash` (free), `glm-5.3-flashx`, `glm-5.2`, `glm-4.7-flash`, `glm-4-flash` (free)
+* Google Gemini: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-argon`, `gemini-2.5-flash` (free)
 * OpenAI: `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`
 * Anthropic: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`
-* Qwen.AI: `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-plus`
+* Qwen.AI: `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash` (free), `qwen3.7-plus`
 * MiniMax: `MiniMax-M3.1-Flash`, `MiniMax-M3`
+* Groq (free tier): `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `openai/gpt-oss-120b`, `qwen/qwen3-32b`
+* OpenRouter (free): `deepseek/deepseek-chat:free`, `meta-llama/llama-3.3-70b-instruct:free`, `qwen/qwen-2.5-72b-instruct:free`, `google/gemini-2.0-flash-exp:free`, `mistralai/mistral-7b-instruct:free`
+
+Models marked **(free)** are tagged `FREE` in the model picker. You can mark additional models as free in `config.json` with the `freeModels` array of a provider.
 
 **Environment**: Only works on - `Linux + xfce + X11`.  
 

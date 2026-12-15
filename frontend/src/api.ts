@@ -29,9 +29,18 @@ export interface PersistedTask {
   message: string;
   model?: string;
   thinkingLevel?: string;
+  executionEngine?: string;
+  executionEngineVersion?: string;
   sequenceNumber?: number;
   createdAt?: number;
   completedAt?: number;
+}
+
+export interface ExecutionEngineOption {
+  name: string;
+  version: string;
+  description?: string;
+  isDefault?: boolean;
 }
 
 export interface WorkspaceData {

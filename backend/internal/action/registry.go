@@ -46,13 +46,31 @@ func (r *Registry) Register(def Definition) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if _, exists := r.byCode[def.Code]; !exists {
-		r.order = append(r.order, def.Code)
+	code := strings.ToLower(strings.TrimSpace(def.Code))
+	name := strings.ToLower(strings.TrimSpace(def.Name))
+	if _, exists := r.byCode[code]; !exists {
+		r.order = append(r.order, code)
 	}
-	r.byCode[def.Code] = def
-	if def.Name != "" {
-		r.byName[def.Name] = def
+	r.byCode[code] = def
+	if name != "" {
+		r.byName[name] = def
 	}
+}
+
+// RegisterAlias maps an alternate name (for example a verbose name a model may
+// use instead of the compact code) to an already-registered action.
+func (r *Registry) RegisterAlias(alias, code string) {
+	def, ok := r.Lookup(code)
+	if !ok {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(alias))
+	if key == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byName[key] = def
 }
 
 // Lookup finds a definition by compact code first, then by verbose name.
@@ -60,10 +78,11 @@ func (r *Registry) Lookup(codeOrName string) (Definition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	if def, ok := r.byCode[codeOrName]; ok {
+	key := strings.ToLower(strings.TrimSpace(codeOrName))
+	if def, ok := r.byCode[key]; ok {
 		return def, true
 	}
-	if def, ok := r.byName[codeOrName]; ok {
+	if def, ok := r.byName[key]; ok {
 		return def, true
 	}
 	return Definition{}, false

@@ -195,21 +195,22 @@ func (s *MiniMaxStream) Recv() (*ChatCompletionStreamResponse, error) {
 	}
 
 	for _, choice := range resp.Choices {
+		if choice.Delta.Content != "" {
+			result.Choices = append(result.Choices, struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			}{
+				Delta: struct {
+					Content string `json:"content"`
+				}{
+					Content: choice.Delta.Content,
+				},
+			})
+		}
 		if choice.FinishReason != "" {
 			return result, io.EOF
 		}
-
-		result.Choices = append(result.Choices, struct {
-			Delta struct {
-				Content string `json:"content"`
-			} `json:"delta"`
-		}{
-			Delta: struct {
-				Content string `json:"content"`
-			}{
-				Content: choice.Delta.Content,
-			},
-		})
 	}
 
 	return result, nil

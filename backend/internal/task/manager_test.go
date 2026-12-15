@@ -8,7 +8,25 @@ import (
 	"time"
 
 	actionpkg "useless-agent/internal/action"
+	executionengine "useless-agent/internal/execution-engine"
 )
+
+type hostTestEngine struct {
+	name    string
+	version string
+	run     func(context.Context, *executionengine.Task, *executionengine.Dependencies) error
+}
+
+func (e hostTestEngine) Info() executionengine.Info {
+	return executionengine.Info{Name: e.name, Version: e.version}
+}
+
+func (e hostTestEngine) Run(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies) error {
+	if e.run != nil {
+		return e.run(ctx, task, deps)
+	}
+	return nil
+}
 
 func resetManagerForTest() {
 	managerMutex.Lock()
@@ -17,7 +35,7 @@ func resetManagerForTest() {
 	taskQueue = make([]*Task, 0)
 	runningTask = nil
 	taskSubtasks = make(map[string][]SubtaskSnapshot)
-	taskRunner = ExecuteTask
+	taskRunner = runTask
 	managerMutex.Unlock()
 }
 
@@ -198,5 +216,68 @@ func TestManager_TerminalStatusCannotBeOverwritten(t *testing.T) {
 	got, _ := GetTask(t1.ID)
 	if got.Status != StatusCompleted {
 		t.Fatalf("expected terminal status %q to be preserved, got %q", StatusCompleted, got.Status)
+	}
+}
+
+func TestRunTask_EnforcesTerminalStatusWhenEngineReturnsSilently(t *testing.T) {
+	resetManagerForTest()
+	defer resetManagerForTest()
+
+	executionengine.Register(hostTestEngine{name: "Silent", version: "1"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tsk := &Task{
+		ID:                     "t-silent",
+		Status:                 StatusInProgress,
+		Message:                "silent task",
+		Context:                ctx,
+		CancelFunc:             cancel,
+		ExecutionEngine:        "Silent",
+		ExecutionEngineVersion: "1",
+	}
+	managerMutex.Lock()
+	tsk.ID = "t-silent"
+	tasks[tsk.ID] = tsk
+	managerMutex.Unlock()
+
+	runTask(tsk)
+
+	if got := taskStatus(tsk.ID); got != StatusBroken {
+		t.Fatalf("expected host to enforce broken status, got %q", got)
+	}
+}
+
+func TestRunTask_ConvertsEnginePanicToBrokenStatus(t *testing.T) {
+	resetManagerForTest()
+	defer resetManagerForTest()
+
+	executionengine.Register(hostTestEngine{
+		name:    "Panicky",
+		version: "1",
+		run: func(context.Context, *executionengine.Task, *executionengine.Dependencies) error {
+			panic("boom")
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tsk := &Task{
+		ID:                     "t-panicky",
+		Status:                 StatusInProgress,
+		Message:                "panicky task",
+		Context:                ctx,
+		CancelFunc:             cancel,
+		ExecutionEngine:        "Panicky",
+		ExecutionEngineVersion: "1",
+	}
+	managerMutex.Lock()
+	tasks[tsk.ID] = tsk
+	managerMutex.Unlock()
+
+	runTask(tsk)
+
+	if got := taskStatus(tsk.ID); got != StatusBroken {
+		t.Fatalf("expected panic to produce broken status, got %q", got)
 	}
 }

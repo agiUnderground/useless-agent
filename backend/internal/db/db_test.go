@@ -105,3 +105,45 @@ func TestPersistenceAndAuth(t *testing.T) {
 		t.Fatalf("expected invalidated session to fail")
 	}
 }
+
+func TestListWorkspacesClearsFinishedDefaultTasks(t *testing.T) {
+	tmpDir := t.TempDir()
+	if err := InitDB(filepath.Join(tmpDir, "test.db")); err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+
+	user, err := RegisterUser("carol", "secret123")
+	if err != nil {
+		t.Fatalf("RegisterUser failed: %v", err)
+	}
+
+	workspaces, err := ListWorkspaces(user.ID)
+	if err != nil || len(workspaces) != 1 {
+		t.Fatalf("expected default workspace, got %+v (err=%v)", workspaces, err)
+	}
+	wsID := workspaces[0].ID
+
+	err = SaveWorkspaceState(user.ID, wsID, nil, []WorkspaceTask{
+		{ID: "queued", Status: "in-the-queue", Message: "queued"},
+		{ID: "running", Status: "in-progress", Message: "running"},
+		{ID: "done", Status: "completed", Message: "done"},
+		{ID: "failed", Status: "broken", Message: "failed"},
+		{ID: "canceled", Status: "canceled", Message: "canceled"},
+	}, 5, 0, 0)
+	if err != nil {
+		t.Fatalf("SaveWorkspaceState failed: %v", err)
+	}
+
+	workspaces, err = ListWorkspaces(user.ID)
+	if err != nil {
+		t.Fatalf("ListWorkspaces failed: %v", err)
+	}
+	if len(workspaces[0].Tasks) != 2 {
+		t.Fatalf("expected queued and in-progress tasks to survive, got %+v", workspaces[0].Tasks)
+	}
+	for _, task := range workspaces[0].Tasks {
+		if task.Status != "in-the-queue" && task.Status != "in-progress" {
+			t.Fatalf("expected only queued/in-progress tasks, got %+v", task)
+		}
+	}
+}

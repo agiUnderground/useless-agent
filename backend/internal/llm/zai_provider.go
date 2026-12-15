@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -85,10 +86,11 @@ func (c *ZAIClient) CreateChatCompletion(ctx context.Context, req *ChatCompletio
 	}
 
 	oaiReq := openai.ChatCompletionNewParams{
-		Model:       req.Model,
-		Messages:    convertMessagesToOpenAI(req.Messages),
-		Temperature: openai.Float(req.Temperature),
-		MaxTokens:   openai.Int(int64(req.MaxTokens)),
+		Model:          req.Model,
+		Messages:       convertMessagesToOpenAI(req.Messages),
+		Temperature:    openai.Float(req.Temperature),
+		MaxTokens:      openai.Int(int64(req.MaxTokens)),
+		ResponseFormat: openAIResponseFormat(req, responseFormatSupport{JSONObject: true}),
 	}
 
 	if req.PresencePenalty != 0 {
@@ -96,6 +98,11 @@ func (c *ZAIClient) CreateChatCompletion(ctx context.Context, req *ChatCompletio
 	}
 
 	resp, err := c.client.Chat.Completions.New(ctx, oaiReq)
+	if err != nil && IsResponseFormatUnsupportedError(err) {
+		log.Printf("z.ai rejected response_format (%v); retrying without it", err)
+		oaiReq.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
+		resp, err = c.client.Chat.Completions.New(ctx, oaiReq)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -128,10 +135,11 @@ func (c *ZAIClient) CreateChatCompletionStream(ctx context.Context, req *ChatCom
 	}
 
 	oaiReq := openai.ChatCompletionNewParams{
-		Model:       req.Model,
-		Messages:    convertMessagesToOpenAI(req.Messages),
-		Temperature: openai.Float(req.Temperature),
-		MaxTokens:   openai.Int(int64(req.MaxTokens)),
+		Model:          req.Model,
+		Messages:       convertMessagesToOpenAI(req.Messages),
+		Temperature:    openai.Float(req.Temperature),
+		MaxTokens:      openai.Int(int64(req.MaxTokens)),
+		ResponseFormat: openAIResponseFormat(req, responseFormatSupport{JSONObject: true}),
 	}
 
 	if req.PresencePenalty != 0 {
@@ -191,23 +199,23 @@ func (s *ZAIStream) Recv() (*ChatCompletionStreamResponse, error) {
 	}
 
 	for _, choice := range resp.Choices {
+		if choice.Delta.Content != "" {
+			result.Choices = append(result.Choices, struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			}{
+				Delta: struct {
+					Content string `json:"content"`
+				}{
+					Content: choice.Delta.Content,
+				},
+			})
+		}
 		// Handle both delta content and finish_reason for proper stream termination
 		if choice.FinishReason != "" {
-			// Stream is finished
 			return result, io.EOF
 		}
-
-		result.Choices = append(result.Choices, struct {
-			Delta struct {
-				Content string `json:"content"`
-			} `json:"delta"`
-		}{
-			Delta: struct {
-				Content string `json:"content"`
-			}{
-				Content: choice.Delta.Content,
-			},
-		})
 	}
 
 	return result, nil

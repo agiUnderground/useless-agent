@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"useless-agent/internal/config"
+	executionengine "useless-agent/internal/execution-engine"
 	"useless-agent/internal/image"
 	"useless-agent/internal/screenshot"
 	"useless-agent/internal/storage"
@@ -50,11 +51,13 @@ func ScreenshotHandler(w http.ResponseWriter, r *http.Request) {
 // LLMInputHandler handles LLM input requests
 func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 	type PostMessage struct {
-		Text          string `json:"text"`
-		SessionID     string `json:"sessionId,omitempty"`
-		Model         string `json:"model,omitempty"`
-		Provider      string `json:"provider,omitempty"`
-		ThinkingLevel string `json:"thinkingLevel,omitempty"`
+		Text                   string `json:"text"`
+		SessionID              string `json:"sessionId,omitempty"`
+		Model                  string `json:"model,omitempty"`
+		Provider               string `json:"provider,omitempty"`
+		ThinkingLevel          string `json:"thinkingLevel,omitempty"`
+		ExecutionEngine        string `json:"executionEngine,omitempty"`
+		ExecutionEngineVersion string `json:"executionEngineVersion,omitempty"`
 	}
 	type ConfirmationMessage struct {
 		ReceivedText string `json:"Received llm input text,omitempty"`
@@ -121,10 +124,30 @@ func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 		thinkingLevel = ""
 	}
 
-	// Create a new task for this request (starts in "in-the-queue" and emits initial update)
-	newTask := task.CreateTask(receivedMessage.Text, providerName, modelName, thinkingLevel, sessionID)
+	// Resolve the execution engine (default to the registered default engine).
+	engineName := strings.TrimSpace(receivedMessage.ExecutionEngine)
+	engineVersion := strings.TrimSpace(receivedMessage.ExecutionEngineVersion)
+	if engineName == "" {
+		info := executionengine.DefaultInfo()
+		engineName, engineVersion = info.Name, info.Version
+	} else if engineVersion == "" {
+		engine, ok := executionengine.Lookup(engineName, "")
+		if !ok {
+			http.Error(w, fmt.Sprintf("Unknown execution engine %q", engineName), http.StatusBadRequest)
+			return
+		}
+		info := engine.Info()
+		engineName, engineVersion = info.Name, info.Version
+	}
+	if _, ok := executionengine.Lookup(engineName, engineVersion); !ok {
+		http.Error(w, fmt.Sprintf("Unknown execution engine %q/%q", engineName, engineVersion), http.StatusBadRequest)
+		return
+	}
 
-	log.Printf("Created task %s with message: %s (provider: %s, model: %s)", newTask.ID, receivedMessage.Text, providerName, modelName)
+	// Create a new task for this request (starts in "in-the-queue" and emits initial update)
+	newTask := task.CreateTaskWithEngine(receivedMessage.Text, providerName, modelName, thinkingLevel, sessionID, engineName, engineVersion)
+
+	log.Printf("Created task %s with message: %s (provider: %s, model: %s, engine: %s/%s)", newTask.ID, receivedMessage.Text, providerName, modelName, engineName, engineVersion)
 
 	// Enqueue the task (transitions to "in-progress" immediately if no task is running)
 	task.EnqueueTask(newTask)
@@ -132,15 +155,34 @@ func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 	// Return immediate JSON response
 	var response []map[string]interface{}
 	response = append(response, map[string]interface{}{
-		"result":        "Task queued successfully",
-		"taskId":        newTask.ID,
-		"sessionId":     sessionID,
-		"model":         newTask.Model,
-		"provider":      newTask.Provider,
-		"thinkingLevel": newTask.ThinkingLevel,
+		"result":                 "Task queued successfully",
+		"taskId":                 newTask.ID,
+		"sessionId":              sessionID,
+		"model":                  newTask.Model,
+		"provider":               newTask.Provider,
+		"thinkingLevel":          newTask.ThinkingLevel,
+		"executionEngine":        newTask.ExecutionEngine,
+		"executionEngineVersion": newTask.ExecutionEngineVersion,
 	})
 
 	jsonBytes, err := json.Marshal(response)
+	if err != nil {
+		http.Error(w, "Failed to encode JSON", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(jsonBytes)
+}
+
+// ExecutionEnginesHandler returns all registered execution engines and the default selection.
+func ExecutionEnginesHandler(w http.ResponseWriter, r *http.Request) {
+	info := executionengine.DefaultInfo()
+	resp := map[string]interface{}{
+		"defaultEngine":  info.Name,
+		"defaultVersion": info.Version,
+		"engines":        executionengine.List(),
+	}
+	jsonBytes, err := json.Marshal(resp)
 	if err != nil {
 		http.Error(w, "Failed to encode JSON", http.StatusInternalServerError)
 		return
@@ -245,11 +287,15 @@ func TaskCancelHandler(w http.ResponseWriter, r *http.Request) {
 	if success {
 		modelName := ""
 		thinkingLevel := ""
+		engineName := ""
+		engineVersion := ""
 		if t, ok := task.GetTask(taskID); ok {
 			modelName = t.Model
 			thinkingLevel = t.ThinkingLevel
+			engineName = t.ExecutionEngine
+			engineVersion = t.ExecutionEngineVersion
 		}
-		websocket.SendTaskUpdate(taskID, "canceled", "Task canceled by user", modelName, thinkingLevel)
+		websocket.SendTaskUpdate(taskID, "canceled", "Task canceled by user", modelName, thinkingLevel, engineName, engineVersion)
 	}
 
 	var response []map[string]interface{}

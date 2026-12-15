@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 
 	deepseek "github.com/trustsight-io/deepseek-go"
@@ -75,8 +76,20 @@ func (c *DeepSeekClient) CreateChatCompletion(ctx context.Context, req *ChatComp
 		Stream:          req.Stream,
 		JSONMode:        req.JSONMode,
 	}
+	if req.JSONMode {
+		// The deepseek-go JSONMode field is not sent to the API; set the
+		// documented response_format parameter explicitly.
+		dsReq.ResponseFormat = &struct {
+			Type string `json:"type"`
+		}{Type: "json_object"}
+	}
 
 	resp, err := c.client.CreateChatCompletion(ctx, dsReq)
+	if err != nil && IsResponseFormatUnsupportedError(err) {
+		log.Printf("DeepSeek rejected response_format (%v); retrying without it", err)
+		dsReq.ResponseFormat = nil
+		resp, err = c.client.CreateChatCompletion(ctx, dsReq)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +124,11 @@ func (c *DeepSeekClient) CreateChatCompletionStream(ctx context.Context, req *Ch
 		Messages:        convertMessagesToDeepSeek(req.Messages),
 		Stream:          req.Stream,
 		JSONMode:        req.JSONMode,
+	}
+	if req.JSONMode {
+		dsReq.ResponseFormat = &struct {
+			Type string `json:"type"`
+		}{Type: "json_object"}
 	}
 
 	stream, err := c.client.CreateChatCompletionStream(ctx, dsReq)

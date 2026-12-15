@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -89,10 +90,11 @@ func (c *GeminiClient) CreateChatCompletion(ctx context.Context, req *ChatComple
 	}
 
 	oaiReq := openai.ChatCompletionNewParams{
-		Model:       req.Model,
-		Messages:    convertMessagesToOpenAI(req.Messages),
-		Temperature: openai.Float(req.Temperature),
-		MaxTokens:   openai.Int(int64(req.MaxTokens)),
+		Model:          req.Model,
+		Messages:       convertMessagesToOpenAI(req.Messages),
+		Temperature:    openai.Float(req.Temperature),
+		MaxTokens:      openai.Int(int64(req.MaxTokens)),
+		ResponseFormat: openAIResponseFormat(req, responseFormatSupport{JSONObject: true, JSONSchema: true}),
 	}
 
 	// Note: Gemini's OpenAI-compatible endpoint does not support presence_penalty on many models.
@@ -101,6 +103,11 @@ func (c *GeminiClient) CreateChatCompletion(ctx context.Context, req *ChatComple
 		reqOpts = append(reqOpts, option.WithJSONSet("reasoning_effort", req.ThinkingLevel))
 	}
 	resp, err := c.client.Chat.Completions.New(ctx, oaiReq, reqOpts...)
+	if err != nil && IsResponseFormatUnsupportedError(err) {
+		log.Printf("Gemini rejected response_format (%v); retrying without it", err)
+		oaiReq.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{}
+		resp, err = c.client.Chat.Completions.New(ctx, oaiReq, reqOpts...)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +141,11 @@ func (c *GeminiClient) CreateChatCompletionStream(ctx context.Context, req *Chat
 	}
 
 	oaiReq := openai.ChatCompletionNewParams{
-		Model:       req.Model,
-		Messages:    convertMessagesToOpenAI(req.Messages),
-		Temperature: openai.Float(req.Temperature),
-		MaxTokens:   openai.Int(int64(req.MaxTokens)),
+		Model:          req.Model,
+		Messages:       convertMessagesToOpenAI(req.Messages),
+		Temperature:    openai.Float(req.Temperature),
+		MaxTokens:      openai.Int(int64(req.MaxTokens)),
+		ResponseFormat: openAIResponseFormat(req, responseFormatSupport{JSONObject: true, JSONSchema: true}),
 	}
 
 	// Note: Gemini's OpenAI-compatible endpoint does not support presence_penalty on many models.
@@ -197,21 +205,22 @@ func (s *GeminiStream) Recv() (*ChatCompletionStreamResponse, error) {
 	}
 
 	for _, choice := range resp.Choices {
+		if choice.Delta.Content != "" {
+			result.Choices = append(result.Choices, struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			}{
+				Delta: struct {
+					Content string `json:"content"`
+				}{
+					Content: choice.Delta.Content,
+				},
+			})
+		}
 		if choice.FinishReason != "" {
 			return result, io.EOF
 		}
-
-		result.Choices = append(result.Choices, struct {
-			Delta struct {
-				Content string `json:"content"`
-			} `json:"delta"`
-		}{
-			Delta: struct {
-				Content string `json:"content"`
-			}{
-				Content: choice.Delta.Content,
-			},
-		})
 	}
 
 	return result, nil

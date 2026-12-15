@@ -36,6 +36,10 @@ const App: React.FC = () => {
     string,
     { modelId: string; provider: string; thinkingLevel: string } | null
   >>({});
+  const [engineSelectionByWorkspace, setEngineSelectionByWorkspace] = useState<Record<
+    string,
+    { name: string; version: string } | null
+  >>({});
 
   // Global Alt+W toggle for zooming in/out of the active workspace
   useEffect(() => {
@@ -197,16 +201,25 @@ const App: React.FC = () => {
                   const idx = mergedTasks.findIndex((t) => t.id === st.id);
                   const isTerminal = st.status === 'completed' || st.status === 'canceled' || st.status === 'broken';
                   if (idx >= 0) {
-                    if (mergedTasks[idx].status !== st.status) {
+                    if (
+                      mergedTasks[idx].status !== st.status ||
+                      (st.executionEngine && mergedTasks[idx].executionEngine !== st.executionEngine) ||
+                      (st.executionEngineVersion && mergedTasks[idx].executionEngineVersion !== st.executionEngineVersion)
+                    ) {
                       mergedTasks[idx] = {
                         ...mergedTasks[idx],
                         status: st.status,
                         model: st.model || mergedTasks[idx].model,
+                        executionEngine: st.executionEngine || mergedTasks[idx].executionEngine,
+                        executionEngineVersion: st.executionEngineVersion || mergedTasks[idx].executionEngineVersion,
                         completedAt: isTerminal ? mergedTasks[idx].completedAt || Date.now() : undefined,
                       };
                       changed = true;
                     }
                   } else {
+                    // Do not resurrect finished tasks that were cleared from
+                    // the workspace (the Default workspace drops them on login).
+                    if (isTerminal) continue;
                     maxSeq += 1;
                     mergedTasks.push({
                       id: st.id,
@@ -216,6 +229,8 @@ const App: React.FC = () => {
                       message: st.message || '(Running task)',
                       model: st.model,
                       thinkingLevel: st.thinkingLevel,
+                      executionEngine: st.executionEngine,
+                      executionEngineVersion: st.executionEngineVersion,
                       sequenceNumber: maxSeq,
                       createdAt: typeof st.createdAt === 'number' ? st.createdAt : Date.now(),
                       completedAt: isTerminal ? Date.now() : undefined,
@@ -841,6 +856,19 @@ const App: React.FC = () => {
                           current?.modelId === selection.modelId &&
                           current?.provider === selection.provider &&
                           current?.thinkingLevel === selection.thinkingLevel
+                        ) {
+                          return prev;
+                        }
+                        return { ...prev, [activeWorkspace.id]: selection };
+                      })
+                    }
+                    initialEngineSelection={engineSelectionByWorkspace[activeWorkspace.id] ?? null}
+                    onEngineSelectionChange={(selection) =>
+                      setEngineSelectionByWorkspace((prev) => {
+                        const current = prev[activeWorkspace.id];
+                        if (
+                          current?.name === selection.name &&
+                          current?.version === selection.version
                         ) {
                           return prev;
                         }

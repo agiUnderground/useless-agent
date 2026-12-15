@@ -17,12 +17,14 @@
     "zai": {
       "apiKey": "",
       "baseUrl": "https://api.z.ai/api/paas/v4",
-      "models": ["glm-5.3", "glm-5.3-flash"]
+      "models": ["glm-5.3", "glm-5.3-flash", "glm-4-flash"],
+      "freeModels": ["glm-5.3-flash", "glm-4-flash"]
     },
     "gemini": {
       "apiKey": "",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/",
-      "models": ["gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"]
+      "models": ["gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"],
+      "freeModels": ["gemini-2.5-flash"]
     },
     "openai": {
       "apiKey": "",
@@ -37,12 +39,25 @@
     "qwen": {
       "apiKey": "",
       "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-      "models": ["qwen4-max", "qwen-vl-max"]
+      "models": ["qwen4-max", "qwen-vl-max", "qwen3.8-flash"],
+      "freeModels": ["qwen3.8-flash"]
     },
     "minimax": {
       "apiKey": "",
       "baseUrl": "https://api.minimax.io/v1",
       "models": ["MiniMax-M3.1-Flash", "MiniMax-M3.1"]
+    },
+    "groq": {
+      "apiKey": "",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"],
+      "freeModels": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]
+    },
+    "openrouter": {
+      "apiKey": "",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "models": ["deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"],
+      "freeModels": ["deepseek/deepseek-chat:free", "meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free", "google/gemini-2.0-flash-exp:free", "mistralai/mistral-7b-instruct:free"]
     }
   }
 }
