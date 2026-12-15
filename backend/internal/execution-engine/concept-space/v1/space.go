@@ -1,0 +1,560 @@
+package conceptspace
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"math"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"useless-agent/internal/config"
+	"useless-agent/internal/ocr"
+)
+
+// Config holds the engine's tunables.
+type Config struct {
+	IdentifyThreshold float64 // posterior needed to mark an instance identified
+	HardThreshold     float64 // confidence needed to confirm a hard requirement
+	MaxAnchors        int     // candidates evaluated per concept
+	FrameRing         int     // observations kept for the UI and diff probers
+	EnvLearnRate      float64 // EMA rate of environment statistics (0..1)
+	OCR               func(image.Image) []ocr.TesseractBoundingBox
+}
+
+// DefaultConfig returns the default tunables.
+func DefaultConfig() Config {
+	return Config{IdentifyThreshold: 0.65, HardThreshold: 0.5, MaxAnchors: 8, FrameRing: 3, EnvLearnRate: 0.2, OCR: ocr.OCR}
+}
+
+// Space is the living concept space: the graph, its probers, everything
+// learned about the current environment and the recent observations.
+type Space struct {
+	mu       sync.RWMutex
+	graph    *Graph
+	store    Store
+	env      string
+	registry *ProberRegistry
+	config   Config
+
+	learned   map[string]Learned
+	envStats  map[string]float64
+	scores    map[string]ProberScore
+	runtime   map[string]*ProberScore
+	dirty     map[string]bool
+	statDirty map[string]bool
+
+	frames   []*Observation
+	frameSeq int64
+
+	current  *Episode
+	episodes []EpisodeRecord
+}
+
+var defaultSpace struct {
+	sync.Mutex
+	s   *Space
+	err error
+}
+
+// Default returns the process-wide concept space, opening the SQLite store
+// in the data directory on first use.
+func Default() (*Space, error) {
+	defaultSpace.Lock()
+	defer defaultSpace.Unlock()
+	if defaultSpace.s != nil || defaultSpace.err != nil {
+		return defaultSpace.s, defaultSpace.err
+	}
+	path := filepath.Join(config.GetDataDir(), "concept-space.db")
+	s, err := Open(path, "")
+	if err != nil {
+		defaultSpace.err = err
+		return nil, err
+	}
+	defaultSpace.s = s
+	return s, nil
+}
+
+// SetDefault installs a space as the process-wide instance (tests).
+func SetDefault(s *Space) {
+	defaultSpace.Lock()
+	defaultSpace.s = s
+	defaultSpace.err = nil
+	defaultSpace.Unlock()
+}
+
+// Open creates a space backed by a SQLite database file (":memory:" works).
+func Open(dbPath, env string) (*Space, error) {
+	store, err := OpenSQLiteStore(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	s, err := NewSpace(store, env, DefaultConfig())
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// NewSpace creates a space over a store, seeds the graph and loads
+// everything learned for the environment.
+func NewSpace(store Store, env string, cfg Config) (*Space, error) {
+	if cfg.MaxAnchors <= 0 {
+		cfg.MaxAnchors = 8
+	}
+	if cfg.FrameRing <= 0 {
+		cfg.FrameRing = 3
+	}
+	if cfg.IdentifyThreshold <= 0 {
+		cfg.IdentifyThreshold = 0.65
+	}
+	if cfg.HardThreshold <= 0 {
+		cfg.HardThreshold = 0.5
+	}
+	if cfg.EnvLearnRate <= 0 {
+		cfg.EnvLearnRate = 0.2
+	}
+	if cfg.OCR == nil {
+		cfg.OCR = ocr.OCR
+	}
+	s := &Space{
+		graph:     SeedGraph(),
+		store:     store,
+		env:       env,
+		registry:  NewProberRegistry(),
+		config:    cfg,
+		learned:   map[string]Learned{},
+		envStats:  map[string]float64{},
+		scores:    map[string]ProberScore{},
+		runtime:   map[string]*ProberScore{},
+		dirty:     map[string]bool{},
+		statDirty: map[string]bool{},
+	}
+	registerProbers(s)
+	if err := store.SaveCatalog(s.graph); err != nil {
+		return nil, fmt.Errorf("seed concept space: %w", err)
+	}
+	if err := s.loadEnv(); err != nil {
+		return nil, err
+	}
+	eps, err := store.ListEpisodes(50)
+	if err != nil {
+		return nil, err
+	}
+	s.episodes = eps
+	return s, nil
+}
+
+// loadEnv loads learned weights, statistics and scores for the environment.
+func (s *Space) loadEnv() error {
+	if s.env == "" {
+		return nil
+	}
+	learned, err := s.store.LoadLearned(s.env)
+	if err != nil {
+		return err
+	}
+	stats, err := s.store.LoadEnvStats(s.env)
+	if err != nil {
+		return err
+	}
+	scores, err := s.store.LoadScores()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.learned = learned
+	s.envStats = stats
+	for _, sc := range scores {
+		if sc.Source != "runtime" {
+			s.scores[scoreKey(sc.ProberID, sc.ConceptID, sc.Source)] = sc
+		}
+	}
+	return nil
+}
+
+// SetEnv switches the environment (screen size) and reloads its learned state.
+func (s *Space) SetEnv(env string) error {
+	s.mu.Lock()
+	if s.env == env {
+		s.mu.Unlock()
+		return nil
+	}
+	s.env = env
+	s.learned = map[string]Learned{}
+	s.envStats = map[string]float64{}
+	s.mu.Unlock()
+	return s.loadEnv()
+}
+
+// Env returns the environment key.
+func (s *Space) Env() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.env
+}
+
+// Graph returns the concept graph (read-only after open).
+func (s *Space) Graph() *Graph { return s.graph }
+
+// Registry returns the prober registry.
+func (s *Space) Registry() *ProberRegistry { return s.registry }
+
+// Config returns the tunables.
+func (s *Space) Config() Config { return s.config }
+
+// Close flushes and closes the store.
+func (s *Space) Close() error {
+	_ = s.Flush()
+	if s.store != nil {
+		return s.store.Close()
+	}
+	return nil
+}
+
+// NewObservation wraps a captured frame and keeps it in the ring.
+func (s *Space) NewObservation(img image.Image, windows string, cursor image.Point, hasCursor bool, latency time.Duration) *Observation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.frameSeq++
+	var prev *Observation
+	if n := len(s.frames); n > 0 {
+		prev = s.frames[n-1]
+	}
+	obs := NewObservation(s.frameSeq, img, prev)
+	obs.Windows = windows
+	obs.CursorX, obs.CursorY, obs.HasCursor = cursor.X, cursor.Y, hasCursor
+	obs.CaptureLatency = latency
+	s.frames = append(s.frames, obs)
+	if len(s.frames) > s.config.FrameRing {
+		s.frames = s.frames[len(s.frames)-s.config.FrameRing:]
+	}
+	return obs
+}
+
+// LatestFrame returns the most recent observation (nil when none).
+func (s *Space) LatestFrame() *Observation {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.frames) == 0 {
+		return nil
+	}
+	return s.frames[len(s.frames)-1]
+}
+
+// Frame returns an observation by id.
+func (s *Space) Frame(id int64) *Observation {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, f := range s.frames {
+		if f.ID == id {
+			return f
+		}
+	}
+	return nil
+}
+
+// ensureEvidence runs the probers able to find a concept (its own, or those
+// of the concepts that propose instances for it) until evidence exists on
+// the observation.
+func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID string, depth int) error {
+	if depth > 6 || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	c, ok := s.graph.Get(conceptID)
+	if !ok {
+		return nil
+	}
+	ids := []string{conceptID}
+	if len(c.Probers) == 0 {
+		ids = s.graph.AnchorConcepts(conceptID)
+	}
+	for _, id := range ids {
+		c, ok := s.graph.Get(id)
+		if !ok {
+			continue
+		}
+		for _, pid := range c.Probers {
+			p := s.registry.Get(pid)
+			if p == nil {
+				continue
+			}
+			needs := p.Needs()
+			if len(needs) == 0 {
+				key := p.ID() + "|screen"
+				if !obs.Ran(key) {
+					obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: c.ID, Scope: "screen", At: time.Now()})
+					if err := s.runProber(ctx, p, obs, Scope{ConceptID: c.ID}); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if err := s.ensureEvidence(ctx, obs, needs[0], depth+1); err != nil {
+				return err
+			}
+			for _, anchor := range topEvidence(obs.Evidence(needs[0]), 6, 0.3) {
+				key := p.ID() + "|" + anchor.ID
+				if obs.Ran(key) {
+					continue
+				}
+				obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: c.ID, Scope: anchor.ID, At: time.Now()})
+				if err := s.runProber(ctx, p, obs, Scope{ConceptID: c.ID, Rect: anchor.Rect, Anchor: anchor}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// runProber executes one prober and records its evidence, latency and hits.
+func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope Scope) error {
+	start := time.Now()
+	evs, err := p.Probe(ctx, obs, scope)
+	latency := time.Since(start)
+	for _, e := range evs {
+		if e.Conf <= 0 {
+			continue
+		}
+		e.LatencyMs = float64(latency.Microseconds()) / 1000
+		obs.Add(e)
+	}
+	if err != nil {
+		logf("prober %s failed: %v", p.ID(), err)
+	}
+	obs.CompleteRun(latency, len(evs))
+	s.recordRun(p.ID(), scope.ConceptID, latency, len(evs))
+	return nil
+}
+
+func scoreKey(prober, concept, source string) string { return prober + "|" + concept + "|" + source }
+
+// recordRun accumulates runtime statistics of a prober.
+func (s *Space) recordRun(prober, concept string, latency time.Duration, hits int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := scoreKey(prober, concept, "runtime")
+	sc := s.runtime[key]
+	if sc == nil {
+		sc = &ProberScore{ProberID: prober, ConceptID: concept, Source: "runtime"}
+		s.runtime[key] = sc
+	}
+	sc.Runs++
+	sc.TotalLatency += latency
+	if hits > 0 {
+		sc.Samples++
+	}
+	sc.UpdatedAt = time.Now()
+}
+
+// RecordOutcome records whether a prober's evidence led to the expected
+// result (runtime scoring: hit → TP, miss → FP).
+func (s *Space) RecordOutcome(prober, concept string, hit bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := scoreKey(prober, concept, "runtime")
+	sc := s.runtime[key]
+	if sc == nil {
+		sc = &ProberScore{ProberID: prober, ConceptID: concept, Source: "runtime"}
+		s.runtime[key] = sc
+	}
+	if hit {
+		sc.TP++
+	} else {
+		sc.FP++
+	}
+	sc.UpdatedAt = time.Now()
+}
+
+// EdgeProb returns the effective probability of an edge: the seeded belief
+// updated by outcomes observed in this environment, or the environment's
+// observed frequency for environment beliefs.
+func (s *Space) EdgeProb(e *Edge) float64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.edgeProb(e)
+}
+
+func (s *Space) edgeProb(e *Edge) float64 {
+	if from, ok := s.graph.Get(e.From); ok && from.Kind == KindEnv {
+		if v, ok := s.envStats["edge:"+e.ID]; ok {
+			return v
+		}
+	}
+	if l, ok := s.learned[e.ID]; ok && l.Count() > 0 {
+		return clamp01((PriorStrength*e.P + l.Successes) / (PriorStrength + l.Count()))
+	}
+	return e.P
+}
+
+// FalsePositive returns the base rate of a concept's evidence among random
+// candidates (how unspecific it is).
+func (s *Space) FalsePositive(conceptID string) float64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.falsePositive(conceptID)
+}
+
+func (s *Space) falsePositive(conceptID string) float64 {
+	if v, ok := s.envStats["fpr:"+conceptID]; ok {
+		return clamp(v, 0.01, 0.99)
+	}
+	if c, ok := s.graph.Get(conceptID); ok {
+		return clamp(c.FalsePositive, 0.01, 0.99)
+	}
+	return 0.3
+}
+
+// Prior returns the effective prior of a concept.
+func (s *Space) Prior(c *Concept) float64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if v, ok := s.envStats["prior:"+c.ID]; ok {
+		return v
+	}
+	return c.Prior
+}
+
+// Reliability weights an edge's contribution by how reliable its probers
+// proved to be in this environment (0.5..1.5).
+func (s *Space) Reliability(e *Edge, evids []*Evidence) float64 {
+	if len(evids) == 0 {
+		return 1
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	total := 0.0
+	for _, ev := range evids {
+		l, ok := s.learned[e.ID+"@"+ev.ProberID]
+		if !ok || l.Count() < 1 {
+			total += 1
+			continue
+		}
+		total += 1 + 0.5*(2*l.Ratio()-1)*math.Min(1, l.Count()/20)
+	}
+	return clamp(total/float64(len(evids)), 0.5, 1.5)
+}
+
+// Learn records an outcome for an edge and the prober that confirmed it.
+func (s *Space) Learn(e *Edge, proberID string, success bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, key := range []string{e.ID, e.ID + "@" + proberID} {
+		l := s.learned[key]
+		if success {
+			l.Successes++
+		} else {
+			l.Failures++
+		}
+		l.UpdatedAt = now
+		s.learned[key] = l
+		s.dirty[key] = true
+	}
+}
+
+// ObserveEnv updates the environment statistics from an observation: where
+// panels are, which shapes dominate the screen. These statistics keep the
+// configuration fluid (they feed priors, environment beliefs and false
+// positive rates).
+func (s *Space) ObserveEnv(obs *Observation) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.config.EnvLearnRate
+	ema := func(key string, v float64) {
+		if old, ok := s.envStats[key]; ok {
+			v = old*(1-a) + v*a
+		}
+		s.envStats[key] = v
+		s.statDirty[key] = true
+	}
+	// Panel positions.
+	positions := map[string]bool{"top": false, "bottom": false, "left": false, "right": false}
+	for _, e := range obs.Evidence("desktop.panel") {
+		r := e.Rect
+		if r.Y0 <= 2 && r.W() > r.H() {
+			positions["top"] = true
+		}
+		if r.Y1 >= obs.H-2 && r.W() > r.H() {
+			positions["bottom"] = true
+		}
+		if r.X0 <= 2 && r.H() > r.W() {
+			positions["left"] = true
+		}
+		if r.X1 >= obs.W-2 && r.H() > r.W() {
+			positions["right"] = true
+		}
+	}
+	for pos, present := range positions {
+		v := 0.0
+		if present {
+			v = 1
+		}
+		ema("panel."+pos, v)
+	}
+	// Shape frequencies.
+	counts := map[string]int{"geo.rectangle": 0, "geo.ring": 0}
+	total := 0
+	for _, shape := range []string{"geo.rectangle", "geo.ring"} {
+		n := len(obs.Evidence(shape))
+		counts[shape] = n
+		total += n
+	}
+	if total > 0 {
+		for shape, n := range counts {
+			ema("shape."+shape, float64(n)/float64(total))
+		}
+		for _, e := range s.graph.Out("env.common-shape", RelIs) {
+			if v, ok := s.envStats["shape."+e.To]; ok {
+				s.envStats["edge:"+e.ID] = v
+				s.statDirty["edge:"+e.ID] = true
+			}
+		}
+	}
+}
+
+// Flush persists learned weights, statistics and runtime scores.
+func (s *Space) Flush() error {
+	s.mu.Lock()
+	learned := map[string]Learned{}
+	for k := range s.dirty {
+		learned[k] = s.learned[k]
+	}
+	stats := map[string]float64{}
+	for k := range s.statDirty {
+		stats[k] = s.envStats[k]
+	}
+	var scores []ProberScore
+	for _, sc := range s.runtime {
+		if sc.TP > 0 || sc.FP > 0 {
+			scores = append(scores, *sc)
+		}
+	}
+	env := s.env
+	s.dirty = map[string]bool{}
+	s.statDirty = map[string]bool{}
+	s.mu.Unlock()
+	if s.store == nil || env == "" {
+		return nil
+	}
+	for k, l := range learned {
+		if err := s.store.SaveLearned(env, k, l); err != nil {
+			return err
+		}
+	}
+	for k, v := range stats {
+		if err := s.store.SaveEnvStat(env, k, v); err != nil {
+			return err
+		}
+	}
+	for _, sc := range scores {
+		if err := s.store.SaveScore(sc); err != nil {
+			return err
+		}
+	}
+	return nil
+}

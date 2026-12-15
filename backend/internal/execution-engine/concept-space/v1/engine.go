@@ -1,0 +1,987 @@
+package conceptspace
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"log"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	actionpkg "useless-agent/internal/action"
+	"useless-agent/internal/config"
+	executionengine "useless-agent/internal/execution-engine"
+	"useless-agent/internal/mouse"
+	"useless-agent/internal/screenshot"
+)
+
+// Engine is the Concept space execution engine (version 1).
+type Engine struct{}
+
+// New returns the Concept space engine.
+func New() executionengine.Engine { return Engine{} }
+
+// Info returns the engine identity.
+func (Engine) Info() executionengine.Info {
+	return executionengine.Info{Name: EngineName, Version: EngineVersion, Description: EngineDescription}
+}
+
+// Run executes a task on the concept space.
+func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies) error {
+	if deps == nil || deps.Reporter == nil {
+		return fmt.Errorf("execution engine dependencies are incomplete: Reporter is required")
+	}
+	if task == nil {
+		return fmt.Errorf("execution engine task is nil")
+	}
+	s, err := Default()
+	if err != nil {
+		return fmt.Errorf("open concept space: %w", err)
+	}
+	r := NewRunner(RunnerDeps{
+		Space:    s,
+		TaskID:   task.ID,
+		Request:  task.Message,
+		Reporter: deps.Reporter,
+		LLM:      deps.LLM,
+		Provider: task.Provider,
+		Model:    task.Model,
+		Thinking: task.ThinkingLevel,
+		Capture:  deps.Session.CaptureScreenshot,
+		Cursor:   func() (image.Point, bool) { x, y := deps.Session.CursorPosition(); return image.Pt(x, y), true },
+		Windows:  deps.Session.WindowsJSON,
+		Actuator: HostActuator{},
+		LLMRequests: func(n int) {
+			if n > 0 {
+				deps.Reporter.AddTokens(n)
+			}
+		},
+	})
+	return r.Run(ctx)
+}
+
+func init() { executionengine.Register(New()) }
+
+// Actuator performs actions on the desktop.
+type Actuator interface {
+	Click(ctx context.Context, x, y int) error
+	MoveTo(ctx context.Context, x, y int) error
+	TypeText(ctx context.Context, text string) error
+	TapKey(ctx context.Context, key string) error
+}
+
+// HostActuator performs actions through the host's action executor (robotgo).
+type HostActuator struct{}
+
+func hostRun(a actionpkg.Action) error {
+	_, err := actionpkg.DefaultExecutor().Execute(&actionpkg.ExecutionContext{}, &a)
+	return err
+}
+
+// Click moves to (x,y) and left-clicks.
+func (HostActuator) Click(ctx context.Context, x, y int) error {
+	if err := hostRun(actionpkg.Action{Code: actionpkg.CodeMouseMove, X: x, Y: y}); err != nil {
+		return err
+	}
+	return hostRun(actionpkg.Action{Code: actionpkg.CodeMouseClickLeft})
+}
+
+// MoveTo moves the cursor.
+func (HostActuator) MoveTo(ctx context.Context, x, y int) error {
+	return hostRun(actionpkg.Action{Code: actionpkg.CodeMouseMove, X: x, Y: y})
+}
+
+// TypeText types text.
+func (HostActuator) TypeText(ctx context.Context, text string) error {
+	return hostRun(actionpkg.Action{Code: actionpkg.CodePrintString, Text: text})
+}
+
+// TapKey presses a key.
+func (HostActuator) TapKey(ctx context.Context, key string) error {
+	return hostRun(actionpkg.Action{Code: actionpkg.CodeKeyTap, Key: key})
+}
+
+// HostCapture captures the X11 screen.
+func HostCapture(ctx context.Context) (image.Image, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return screenshot.CaptureX11Screenshot()
+}
+
+// HostCursor returns the cursor position.
+func HostCursor() (image.Point, bool) {
+	x, y := mouse.GetCursorPosition()
+	return image.Pt(x, y), true
+}
+
+// HostWindows returns the X11 window snapshot of the configured display.
+func HostWindows(ctx context.Context) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return X11Snapshot(*config.Display)
+}
+
+// RunnerDeps are the host capabilities and tunables of one engine run.
+type RunnerDeps struct {
+	Space    *Space
+	TaskID   string
+	Request  string
+	Reporter executionengine.Reporter
+	LLM      executionengine.LLM
+	Provider string
+	Model    string
+	Thinking string
+
+	Capture  func(ctx context.Context) (image.Image, error)
+	Cursor   func() (image.Point, bool)
+	Windows  func(ctx context.Context) (string, error)
+	Actuator Actuator
+
+	PollBase          time.Duration        // first poll interval while verifying
+	PollMax           time.Duration        // largest poll interval
+	RetryDelay        time.Duration        // delay between recognition attempts
+	MaxAttempts       int                  // instances tried per task
+	RecognizeAttempts int                  // observations per recognition
+	Emit              func(snap *Snapshot) // snapshot sink (defaults to Reporter.Emit)
+	LLMRequests       func(n int)          // token accounting hook
+}
+
+// Runner drives one episode: resolve, observe, recognize, act, verify, learn.
+type Runner struct {
+	deps       RunnerDeps
+	s          *Space
+	ep         *Episode
+	seq        int
+	lastEmit   time.Time
+	failed     []Rect // instances that already failed (skipped by later attempts)
+	bestChain  []*ChainItem
+	bestPost   float64
+	bestReason string
+}
+
+// NewRunner creates a runner for one task.
+func NewRunner(deps RunnerDeps) *Runner {
+	if deps.PollBase <= 0 {
+		deps.PollBase = 100 * time.Millisecond
+	}
+	if deps.PollMax <= 0 {
+		deps.PollMax = 400 * time.Millisecond
+	}
+	if deps.RetryDelay <= 0 {
+		deps.RetryDelay = 400 * time.Millisecond
+	}
+	if deps.MaxAttempts <= 0 {
+		deps.MaxAttempts = 2
+	}
+	if deps.RecognizeAttempts <= 0 {
+		deps.RecognizeAttempts = 3
+	}
+	if deps.Cursor == nil {
+		deps.Cursor = func() (image.Point, bool) { return image.Point{}, false }
+	}
+	if deps.Emit == nil && deps.Reporter != nil {
+		deps.Emit = func(snap *Snapshot) { deps.Reporter.Emit("conceptSpace", snap) }
+	}
+	s := deps.Space
+	ep := &Episode{ID: fmt.Sprintf("ep-%d", time.Now().UnixNano()), TaskID: deps.TaskID, Request: deps.Request,
+		Phase: PhaseResolve, StartedAt: time.Now(), UpdatedAt: time.Now()}
+	r := &Runner{deps: deps, s: s, ep: ep}
+	s.SetCurrentEpisode(ep)
+	return r
+}
+
+// Episode returns the runner's episode.
+func (r *Runner) Episode() *Episode { return r.ep }
+
+// Run executes the whole episode and reports a terminal task status.
+func (r *Runner) Run(ctx context.Context) error {
+	ep := r.ep
+	r.setPhase(PhaseResolve)
+	r.subtask(1, fmt.Sprintf("Resolve request → target concept"), true, nil)
+	res := r.resolve(ctx)
+	if res == nil {
+		r.subtask(1, "Request could not be mapped to a concept", false, nil)
+		return r.fail(ctx, "could not map the request to a known concept; known targets: "+strings.Join(r.taskableNames(), ", "))
+	}
+	ep.Target = res
+	r.subtask(1, fmt.Sprintf("%s → %s · %s", res.ConceptName, res.ActionName, res.By), false,
+		map[string]interface{}{"action": "resolve", "actionSequenceId": 1, "inputString": fmt.Sprintf("%s / %s", res.ConceptID, res.ActionID)})
+	r.event("resolve", res.ConceptID, "", fmt.Sprintf("%s → %s (%s, p=%.2f)", res.ActionName, res.ConceptName, res.By, res.Confidence))
+
+	r.setPhase(PhaseObserve)
+	for attempt := 1; attempt <= r.deps.MaxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return r.cancel(ctx)
+		}
+		r.subtask(2, fmt.Sprintf("Observe screen and recognize %s (try %d)", res.ConceptName, attempt), true, nil)
+		inst := r.recognize(ctx, res.ConceptID)
+		if inst == nil {
+			r.subtask(2, fmt.Sprintf("No instance of %s identified", res.ConceptName), false, nil)
+			return r.fail(ctx, fmt.Sprintf("no instance of %q identified on screen (%s)", res.ConceptName, r.bestReason))
+		}
+		cx, cy := inst.Rect.Center()
+		r.subtask(2, fmt.Sprintf("%s recognized at (%d,%d) with p=%.2f", res.ConceptName, cx, cy, inst.Posterior), false,
+			map[string]interface{}{"action": "recognize", "actionSequenceId": 2, "coordinates": map[string]int{"x": cx, "y": cy}})
+		ok, att := r.actAndVerify(ctx, res, inst, attempt)
+		ep.Attempts = append(ep.Attempts, att)
+
+		r.setPhase(PhaseLearn)
+		r.subtask(5, "Learn from the outcome", true, nil)
+		r.learn(inst, att)
+		if r.s.LatestFrame() != nil {
+			r.s.ObserveEnv(r.s.LatestFrame())
+		}
+		if err := r.s.Flush(); err != nil {
+			logf("flush failed: %v", err)
+		}
+		r.subtask(5, fmt.Sprintf("Learned from %s outcome", att.Outcome), false, nil)
+		if ok {
+			r.finish(executionengine.StatusCompleted, fmt.Sprintf("%s: %s %s, %s appeared after %s", ep.Request, res.ActionName, res.ConceptName, r.expectedName(), r.actualDur()))
+			return nil
+		}
+		if ctx.Err() != nil {
+			return r.cancel(ctx)
+		}
+		r.failed = append(r.failed, inst.Rect)
+		logf("attempt %d on %s failed: %s", attempt, res.ConceptName, att.Note)
+	}
+	return r.fail(ctx, fmt.Sprintf("%s did not lead to %s after %d attempt(s)", res.ConceptName, r.expectedName(), r.deps.MaxAttempts))
+}
+
+// ObserveOnce performs a single full observation (used by the debug endpoint).
+func (r *Runner) ObserveOnce(ctx context.Context, conceptID string) error {
+	obs := r.observe(ctx, true)
+	if obs == nil {
+		return fmt.Errorf("capture failed")
+	}
+	if conceptID != "" {
+		r.evaluateTarget(obs, conceptID)
+	}
+	r.emit(true)
+	return nil
+}
+
+// resolve maps the request to a concept and action, locally first.
+func (r *Runner) resolve(ctx context.Context) *Resolution {
+	res := ResolveLocal(r.s.graph, r.deps.Request)
+	if res != nil {
+		res.By = "local"
+		r.event("resolve", res.ConceptID, "", "local tokenizer: "+strings.Join(res.Tokens, " "))
+		r.emit(true)
+		return res
+	}
+	if r.deps.LLM == nil {
+		return nil
+	}
+	r.ep.LLMRequests++
+	if r.deps.LLMRequests != nil {
+		r.deps.LLMRequests(1)
+	}
+	res = ResolveWithLLM(ctx, r.deps.LLM, r.deps.Provider, r.deps.Model, r.deps.Thinking, r.s.graph, r.deps.Request)
+	if res != nil {
+		res.By = "llm"
+	}
+	return res
+}
+
+// taskableNames lists the concepts a request can target.
+func (r *Runner) taskableNames() []string {
+	var out []string
+	for _, c := range r.s.graph.Concepts() {
+		if c.Taskable {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// observe captures a frame and, on full observations, evaluates every
+// salient concept so the UI shows what currently exists on the screen.
+func (r *Runner) observe(ctx context.Context, full bool) *Observation {
+	if r.deps.Capture == nil || ctx.Err() != nil {
+		return nil
+	}
+	t0 := time.Now()
+	img, err := r.deps.Capture(ctx)
+	if err != nil {
+		logf("capture failed: %v", err)
+		return nil
+	}
+	latency := time.Since(t0)
+	windows := ""
+	if full && r.deps.Windows != nil {
+		if w, err := r.deps.Windows(ctx); err == nil {
+			windows = w
+		} else {
+			logf("x11 windows unavailable: %v", err)
+		}
+	}
+	var cur image.Point
+	hasCursor := false
+	if r.deps.Cursor != nil {
+		cur, hasCursor = r.deps.Cursor()
+	}
+	obs := r.s.NewObservation(img, windows, cur, hasCursor, latency)
+	if env := fmt.Sprintf("%dx%d", obs.W, obs.H); r.s.Env() != env {
+		if err := r.s.SetEnv(env); err != nil {
+			logf("set env failed: %v", err)
+		}
+	}
+	r.ep.Frame = infoOf(obs)
+	if full {
+		r.evaluateSalient(obs)
+	}
+	r.event("observe", "", "", fmt.Sprintf("frame %d captured in %s", obs.ID, latency.Round(time.Millisecond)))
+	return obs
+}
+
+// evaluateSalient evaluates every salient concept on the observation.
+func (r *Runner) evaluateSalient(obs *Observation) {
+	var onScreen []*Instance
+	for _, c := range r.s.graph.Concepts() {
+		if !c.Salient || c.Hidden || len(r.s.graph.AnchorConcepts(c.ID)) == 0 {
+			continue
+		}
+		for _, inst := range r.s.NewEvaluator(obs).Evaluate(context.Background(), c.ID, r.s.config.MaxAnchors) {
+			if inst.Identified {
+				onScreen = append(onScreen, inst)
+			}
+		}
+	}
+	sort.SliceStable(onScreen, func(i, j int) bool { return onScreen[i].Posterior > onScreen[j].Posterior })
+	if len(onScreen) > 16 {
+		onScreen = onScreen[:16]
+	}
+	r.ep.OnScreen = onScreen
+	if r.ep.Target != nil {
+		r.evaluateTarget(obs, r.ep.Target.ConceptID)
+	}
+}
+
+// evaluateTarget evaluates the target concept of the episode.
+func (r *Runner) evaluateTarget(obs *Observation, conceptID string) {
+	instances := r.s.NewEvaluator(obs).Evaluate(context.Background(), conceptID, r.s.config.MaxAnchors)
+	if len(instances) > 6 {
+		instances = instances[:6]
+	}
+	r.ep.Instances = instances
+	if len(instances) > 0 {
+		r.ep.Chain = instances[0].Chain
+		if instances[0].Posterior > r.bestPost {
+			r.bestPost = instances[0].Posterior
+			r.bestChain = instances[0].Chain
+			for _, item := range instances[0].Chain {
+				if item.Status == StatusFailed {
+					r.bestReason = fmt.Sprintf("best candidate failed %q (%s)", item.ConceptName, item.Note)
+					break
+				}
+			}
+			if r.bestReason == "" && !instances[0].Identified {
+				r.bestReason = fmt.Sprintf("best candidate p=%.2f below threshold %.2f", instances[0].Posterior, r.s.config.IdentifyThreshold)
+			}
+		}
+	}
+}
+
+// recognize observes until an instance of the concept is identified.
+func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
+	for i := 0; i < r.deps.RecognizeAttempts; i++ {
+		obs := r.observe(ctx, true)
+		if obs == nil {
+			return nil
+		}
+		for _, inst := range r.ep.Instances {
+			if inst.Identified && !r.wasFailed(inst.Rect) {
+				return inst
+			}
+		}
+		if i < r.deps.RecognizeAttempts-1 {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(r.deps.RetryDelay):
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Runner) wasFailed(rect Rect) bool {
+	for _, f := range r.failed {
+		if f.IoU(rect) >= 0.5 {
+			return true
+		}
+	}
+	return false
+}
+
+// actAndVerify performs the action on an instance and verifies the expected
+// consequence within its time window.
+func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, inst *Instance, attempt int) (bool, Attempt) {
+	r.setPhase(PhaseAct)
+	att := Attempt{Index: attempt, InstanceID: inst.ID, Rect: inst.Rect, Posterior: round(inst.Posterior, 3), ActionID: res.ActionID, At: time.Now(), Chain: inst.Chain}
+	cx, cy := inst.Rect.Center()
+	r.subtask(3, fmt.Sprintf("%s on %s at (%d,%d)", res.ActionName, res.ConceptName, cx, cy), true, nil)
+	actStart := time.Now()
+	var actErr error
+	var payload map[string]interface{}
+	switch res.ActionID {
+	case "act.move":
+		actErr = r.deps.Actuator.MoveTo(ctx, cx, cy)
+		payload = map[string]interface{}{"action": "mouseMove", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}}
+	case "act.type":
+		actErr = r.deps.Actuator.TypeText(ctx, "")
+		payload = map[string]interface{}{"action": "printString", "actionSequenceId": 3}
+	case "act.key":
+		actErr = r.deps.Actuator.TapKey(ctx, "")
+		payload = map[string]interface{}{"action": "keyTap", "actionSequenceId": 3}
+	case "act.wait":
+		payload = map[string]interface{}{"action": "wait", "actionSequenceId": 3, "duration": 0.3}
+		sleepCtx(ctx, 300*time.Millisecond)
+	default:
+		actErr = r.deps.Actuator.Click(ctx, cx, cy)
+		payload = map[string]interface{}{"action": "mouseClickLeft", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}}
+	}
+	r.reportAction(3, payload)
+	r.event("act", inst.ConceptID, "", fmt.Sprintf("%s at (%d,%d)", res.ActionName, cx, cy))
+	if actErr != nil {
+		att.Outcome = "error"
+		att.Note = actErr.Error()
+		r.subtask(3, fmt.Sprintf("%s failed: %v", res.ActionName, actErr), false, nil)
+		return false, att
+	}
+	actDur := time.Since(actStart)
+	r.subtask(3, fmt.Sprintf("%s done in %s", res.ActionName, actDur.Round(time.Millisecond)), false, nil)
+
+	exps := r.expectations(res, inst)
+	r.ep.Expectations = exps
+	r.setPhase(PhaseVerify)
+	var names []string
+	for i := range exps {
+		exps[i].Status = "waiting"
+		names = append(names, fmt.Sprintf("%s in %.1f–%.1fs", exps[i].ConceptName, float64(exps[i].MinMs)/1000, float64(exps[i].MaxMs)/1000))
+		r.event("expect", exps[i].ConceptID, "", exps[i].ConceptName, exps[i].MinMs, exps[i].MaxMs, 0)
+	}
+	r.subtask(4, "Verify "+strings.Join(names, ", "), true, nil)
+	met := r.verify(ctx, exps, inst, actStart)
+	if met {
+		att.Outcome = "met"
+		r.subtask(4, "Expected outcome observed", false, nil)
+	} else {
+		att.Outcome = "missed"
+		var notes []string
+		for _, e := range exps {
+			if e.Status == "missed" {
+				notes = append(notes, fmt.Sprintf("%s did not appear within %.1fs", e.ConceptName, float64(e.MaxMs)/1000))
+			}
+		}
+		att.Note = strings.Join(notes, "; ")
+		if att.Note == "" {
+			att.Note = "canceled"
+		}
+		r.subtask(4, att.Note, false, nil)
+	}
+	return met, att
+}
+
+// expectations derives the expected consequences of an action from the
+// target concept's lineage; without any, the screen must merely change.
+func (r *Runner) expectations(res *Resolution, inst *Instance) []*ExpectationState {
+	var out []*ExpectationState
+	seen := map[string]bool{}
+	for _, cid := range r.s.graph.Lineage(res.ConceptID) {
+		for _, e := range r.s.graph.Out(cid, RelExpect) {
+			if e.MetaString("after") != res.ActionID || seen[e.ID] {
+				continue
+			}
+			seen[e.ID] = true
+			c, _ := r.s.graph.Get(e.To)
+			state := &ExpectationState{ConceptID: e.To, Relation: e.MetaString("spatial"), MinMs: int64(e.MetaFloat("minMs")), MaxMs: int64(e.MetaFloat("maxMs"))}
+			if c != nil {
+				state.ConceptName = c.Name
+			}
+			if state.MaxMs <= 0 {
+				state.MaxMs = 3000
+			}
+			if state.MinMs < 0 {
+				state.MinMs = 0
+			}
+			out = append(out, state)
+		}
+	}
+	if len(out) == 0 {
+		if c, ok := r.s.graph.Get("change"); ok {
+			out = append(out, &ExpectationState{ConceptID: "change", ConceptName: c.Name, MinMs: 50, MaxMs: 1500})
+		}
+	}
+	return out
+}
+
+// verify polls the screen until every expectation is met or its window ends.
+func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Instance, actStart time.Time) bool {
+	poll := r.deps.PollBase
+	for {
+		pending := pendingExpectations(exps)
+		if len(pending) == 0 {
+			return allMet(exps)
+		}
+		if ctx.Err() != nil {
+			for _, e := range pending {
+				e.Status = "missed"
+			}
+			return false
+		}
+		elapsed := time.Since(actStart)
+		deadline := time.Duration(math.MaxInt64)
+		for _, e := range pending {
+			if d := time.Duration(e.MaxMs) * time.Millisecond; d < deadline {
+				deadline = d
+			}
+		}
+		if elapsed >= deadline {
+			for _, e := range pending {
+				if time.Duration(e.MaxMs)*time.Millisecond <= elapsed {
+					e.Status = "missed"
+					r.event("missed", e.ConceptID, "", fmt.Sprintf("%s not seen within %.1fs", e.ConceptName, float64(e.MaxMs)/1000), e.MinMs, e.MaxMs, elapsed.Milliseconds())
+				}
+			}
+			continue
+		}
+		sleep := min(poll, deadline-elapsed)
+		if !sleepCtx(ctx, sleep) {
+			for _, e := range pending {
+				e.Status = "missed"
+			}
+			return false
+		}
+		poll = min(time.Duration(float64(poll)*1.5), r.deps.PollMax)
+		obs := r.observe(ctx, false)
+		if obs == nil {
+			return false
+		}
+		ev := r.s.NewEvaluator(obs)
+		for _, e := range pending {
+			if e.ConceptID == "change" {
+				if frameChanged(obs) {
+					e.Status = "met"
+					e.ActualMs = time.Since(actStart).Milliseconds()
+					e.Posterior = 1
+					r.event("met", e.ConceptID, "", "screen changed", e.MinMs, e.MaxMs, e.ActualMs)
+				}
+				continue
+			}
+			for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+				if !cand.Identified {
+					continue
+				}
+				if e.Relation != "" && spatialConf(e.Relation, cand.Rect, inst.Rect) < 0.5 {
+					continue
+				}
+				e.Status = "met"
+				e.ActualMs = time.Since(actStart).Milliseconds()
+				e.Posterior = round(cand.Posterior, 3)
+				e.Rect = cand.Rect
+				r.ep.Chain = append(r.ep.Chain, cand.Chain...)
+				r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
+				break
+			}
+		}
+		r.emit(false)
+	}
+}
+
+// frameChanged reports whether anything notable changed between the last two frames.
+func frameChanged(obs *Observation) bool {
+	prev := obs.Prev()
+	if prev == nil || len(prev.Small) != len(obs.Small) {
+		return false
+	}
+	n := 0
+	for i := range obs.Small {
+		if dist(obs.Small[i], prev.Small[i]) > 40 {
+			n++
+		}
+	}
+	return n >= 50
+}
+
+func pendingExpectations(exps []*ExpectationState) []*ExpectationState {
+	var out []*ExpectationState
+	for _, e := range exps {
+		if e.Status == "waiting" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func allMet(exps []*ExpectationState) bool {
+	for _, e := range exps {
+		if e.Status != "met" {
+			return false
+		}
+	}
+	return true
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// learn reinforces or weakens every piece of evidence that supported the
+// instance, depending on whether the expected outcome followed.
+func (r *Runner) learn(inst *Instance, att Attempt) {
+	hit := att.Outcome == "met"
+	r.event("learn", inst.ConceptID, "", fmt.Sprintf("outcome %s → %d evidence items %s", att.Outcome, len(inst.Chain), map[bool]string{true: "reinforced", false: "weakened"}[hit]))
+	for _, item := range inst.Chain {
+		for _, ev := range item.Evidence {
+			r.s.RecordOutcome(ev.ProberID, ev.ConceptID, hit)
+			if item.Status == StatusSatisfied && !strings.HasPrefix(item.EdgeID, "anchor:") {
+				if e, ok := r.s.graph.EdgeByID(item.EdgeID); ok {
+					r.s.Learn(e, ev.ProberID, hit)
+				}
+			}
+		}
+	}
+}
+
+// ---- reporting helpers ------------------------------------------------------
+
+func (r *Runner) setPhase(phase string) {
+	r.ep.Phase = phase
+	r.ep.UpdatedAt = time.Now()
+}
+
+func (r *Runner) subtask(id int, desc string, active bool, action map[string]interface{}) {
+	if r.deps.Reporter == nil {
+		return
+	}
+	var actions []map[string]interface{}
+	if action != nil {
+		actions = append(actions, action)
+	}
+	r.deps.Reporter.UpdateSubtask(r.deps.TaskID, id, desc, active, actions)
+}
+
+func (r *Runner) reportAction(subtaskID int, action map[string]interface{}) {
+	if r.deps.Reporter != nil {
+		r.deps.Reporter.UpdateAction(r.deps.TaskID, subtaskID, 0, action)
+	}
+}
+
+func (r *Runner) event(typ, concept, prober, note string, nums ...int64) {
+	r.seq++
+	ev := TimelineEvent{Seq: r.seq, At: time.Now(), OffsetMs: time.Since(r.ep.StartedAt).Milliseconds(), Type: typ, Concept: concept, Prober: prober, Note: note}
+	if len(nums) >= 2 {
+		ev.ExpectMinMs, ev.ExpectMaxMs = nums[0], nums[1]
+	}
+	if len(nums) >= 3 {
+		ev.ActualMs = nums[2]
+	}
+	r.ep.Timeline = append(r.ep.Timeline, ev)
+	if len(r.ep.Timeline) > 200 {
+		r.ep.Timeline = r.ep.Timeline[len(r.ep.Timeline)-200:]
+	}
+	r.ep.UpdatedAt = time.Now()
+}
+
+// emit publishes a snapshot (rate limited unless forced).
+func (r *Runner) emit(force bool) {
+	if r.deps.Emit == nil {
+		return
+	}
+	if !force && time.Since(r.lastEmit) < 120*time.Millisecond {
+		return
+	}
+	r.lastEmit = time.Now()
+	r.deps.Emit(r.s.Snapshot(r.ep))
+}
+
+func (r *Runner) expectedName() string {
+	if len(r.ep.Expectations) > 0 {
+		return r.ep.Expectations[0].ConceptName
+	}
+	return "the expected outcome"
+}
+
+func (r *Runner) actualDur() string {
+	for _, e := range r.ep.Expectations {
+		if e.Status == "met" {
+			return fmt.Sprintf("%dms", e.ActualMs)
+		}
+	}
+	return "a moment"
+}
+
+func (r *Runner) finish(status, msg string) error {
+	r.setPhase(PhaseDone)
+	r.ep.Outcome = status
+	r.ep.Summary = msg
+	r.event(status, "", "", msg)
+	detail, _ := json.Marshal(r.ep)
+	r.s.AppendEpisode(EpisodeRecord{ID: r.ep.ID, TaskID: r.ep.TaskID, Target: conceptOr(r.ep.Target), Action: actionOr(r.ep.Target), Status: status,
+		Attempts: len(r.ep.Attempts), StartedAt: r.ep.StartedAt, EndedAt: time.Now(), Duration: time.Since(r.ep.StartedAt), Detail: detail})
+	r.emit(true)
+	if r.deps.Reporter != nil {
+		r.deps.Reporter.UpdateTaskStatus(r.deps.TaskID, status, msg)
+	}
+	return nil
+}
+
+func conceptOr(res *Resolution) string {
+	if res != nil {
+		return res.ConceptID
+	}
+	return ""
+}
+
+func actionOr(res *Resolution) string {
+	if res != nil {
+		return res.ActionID
+	}
+	return ""
+}
+
+func (r *Runner) fail(ctx context.Context, msg string) error {
+	if ctx.Err() != nil {
+		return r.cancel(ctx)
+	}
+	return r.finish(executionengine.StatusBroken, msg)
+}
+
+func (r *Runner) cancel(ctx context.Context) error {
+	return r.finish(executionengine.StatusCanceled, "Task canceled")
+}
+
+func infoOf(obs *Observation) *FrameInfo {
+	i := obs.Info()
+	return &i
+}
+
+// AppendEpisode records a finished episode and keeps it for the UI.
+func (s *Space) AppendEpisode(ep EpisodeRecord) {
+	s.mu.Lock()
+	s.episodes = append([]EpisodeRecord{ep}, s.episodes...)
+	if len(s.episodes) > 50 {
+		s.episodes = s.episodes[:50]
+	}
+	s.mu.Unlock()
+	if s.store != nil {
+		if err := s.store.AppendEpisode(ep); err != nil {
+			log.Printf("[concept-space] append episode: %v", err)
+		}
+	}
+}
+
+// SetCurrentEpisode makes an episode the live one shown by the UI.
+func (s *Space) SetCurrentEpisode(ep *Episode) {
+	s.mu.Lock()
+	s.current = ep
+	s.mu.Unlock()
+}
+
+// CurrentEpisode returns the live episode (nil when idle).
+func (s *Space) CurrentEpisode() *Episode {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current
+}
+
+// RecentEpisodes returns the most recent episode records.
+func (s *Space) RecentEpisodes(limit int) []EpisodeRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := append([]EpisodeRecord(nil), s.episodes...)
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// Snapshot builds the live UI state around an episode.
+func (s *Space) Snapshot(ep *Episode) *Snapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snap := &Snapshot{Engine: EngineInfo{Name: EngineName, FullName: EngineFullName, Version: EngineVersion}, Env: s.env, Phase: PhaseIdle, UpdatedAt: time.Now(),
+		Concepts: s.graph.ConceptCount(), Edges: len(s.graph.Edges()), Probers: []ProberView{}, Beliefs: []BeliefView{}}
+	snap.Thresholds.Identify = s.config.IdentifyThreshold
+	snap.Thresholds.Hard = s.config.HardThreshold
+	if ep == nil {
+		ep = s.current
+	}
+	if ep != nil {
+		snap.Phase = ep.Phase
+		snap.Task = ep
+		snap.Frame = ep.Frame
+		snap.OnScreen = ep.OnScreen
+		if snap.Frame == nil && len(s.frames) > 0 {
+			f := s.frames[len(s.frames)-1].Info()
+			snap.Frame = &f
+		}
+	}
+	for _, p := range s.registry.List() {
+		v := ProberView{ID: p.ID(), Kind: p.Kind(), Description: p.Desc(), Concepts: s.graph.ProberConcepts(p.ID())}
+		for _, cid := range v.Concepts {
+			if sc := s.runtime[scoreKey(p.ID(), cid, "runtime")]; sc != nil {
+				v.Runs += sc.Runs
+				v.Hits += sc.Samples
+				if sc.TP > 0 || sc.FP > 0 {
+					v.Runtime = scoreView(sc)
+				}
+			}
+			if sc, ok := s.scores[scoreKey(p.ID(), cid, "benchmark")]; ok {
+				v.Benchmark = scoreView(&sc)
+			}
+		}
+		for _, run := range s.runsFor(p.ID()) {
+			v.Runs++
+			if run.Hits > 0 {
+				v.Hits++
+			}
+		}
+		snap.Probers = append(snap.Probers, v)
+	}
+	for key, l := range s.learned {
+		if l.Count() == 0 {
+			continue
+		}
+		e, ok := s.graph.EdgeByID(edgeKeyOf(key))
+		if !ok {
+			continue
+		}
+		snap.Beliefs = append(snap.Beliefs, BeliefView{Kind: "edge", Key: key, From: e.From, To: e.To, Relation: e.Relation, P: round(s.edgeProb(e), 3), PBase: e.P, Successes: l.Successes, Failures: l.Failures})
+	}
+	for key, v := range s.envStats {
+		if strings.HasPrefix(key, "edge:") {
+			if e, ok := s.graph.EdgeByID(strings.TrimPrefix(key, "edge:")); ok {
+				snap.Beliefs = append(snap.Beliefs, BeliefView{Kind: "stat", Key: key, From: e.From, To: e.To, Relation: e.Relation, P: round(v, 3), PBase: e.P})
+			}
+			continue
+		}
+		if !strings.HasPrefix(key, "fpr:") && !strings.HasPrefix(key, "prior:") {
+			snap.Beliefs = append(snap.Beliefs, BeliefView{Kind: "stat", Key: key, P: round(v, 3)})
+		}
+	}
+	sort.SliceStable(snap.Beliefs, func(i, j int) bool {
+		return math.Abs(snap.Beliefs[i].P-snap.Beliefs[i].PBase) > math.Abs(snap.Beliefs[j].P-snap.Beliefs[j].PBase)
+	})
+	return snap
+}
+
+// runsFor returns the prober runs of the current frames.
+func (s *Space) runsFor(proberID string) []ProberRun {
+	var out []ProberRun
+	for _, f := range s.frames {
+		for _, run := range f.runs {
+			if run.ProberID == proberID {
+				out = append(out, run)
+			}
+		}
+	}
+	return out
+}
+
+func edgeKeyOf(learnedKey string) string {
+	if i := strings.Index(learnedKey, "@"); i >= 0 {
+		return learnedKey[:i]
+	}
+	return learnedKey
+}
+
+// EdgeView is an edge with its effective probability and learned counts.
+type EdgeView struct {
+	*Edge
+	PEffective float64 `json:"pEffective"`
+	Successes  float64 `json:"successes"`
+	Failures   float64 `json:"failures"`
+}
+
+// ConceptDetail is the full state of one concept for the UI.
+type ConceptDetail struct {
+	Concept      *Concept    `json:"concept"`
+	Out          []*EdgeView `json:"out"`
+	In           []*EdgeView `json:"in"`
+	Requirements []*EdgeView `json:"requirements"`
+	Anchors      []string    `json:"anchors"`
+	Instances    []*Instance `json:"instances"`
+	Salient      bool        `json:"salient"`
+}
+
+func (s *Space) edgeView(e *Edge) *EdgeView {
+	v := &EdgeView{Edge: e, PEffective: round(s.edgeProb(e), 3)}
+	if l, ok := s.learned[e.ID]; ok {
+		v.Successes, v.Failures = l.Successes, l.Failures
+	}
+	return v
+}
+
+// GraphView returns the neighborhood of a concept (default: the target of the
+// current episode, else the applications button).
+func (s *Space) GraphView(conceptID string, depth int) map[string]interface{} {
+	if conceptID == "" {
+		if ep := s.CurrentEpisode(); ep != nil && ep.Target != nil {
+			conceptID = ep.Target.ConceptID
+		} else {
+			conceptID = CApplicationsButton
+		}
+	}
+	if depth <= 0 || depth > 4 {
+		depth = 2
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.graph.Get(conceptID); !ok {
+		conceptID = CApplicationsButton
+	}
+	nodes, edges := s.graph.Neighborhood(conceptID, depth)
+	views := make([]*EdgeView, 0, len(edges))
+	for _, e := range edges {
+		views = append(views, s.edgeView(e))
+	}
+	return map[string]interface{}{"root": conceptID, "nodes": nodes, "edges": views}
+}
+
+// ConceptDetail returns the full state of a concept.
+func (s *Space) ConceptDetail(conceptID string) *ConceptDetail {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.graph.Get(conceptID)
+	if !ok {
+		return nil
+	}
+	d := &ConceptDetail{Concept: c, Anchors: s.graph.AnchorConcepts(conceptID), Salient: c.Salient, Instances: []*Instance{}}
+	for _, e := range s.graph.Out(conceptID, "") {
+		d.Out = append(d.Out, s.edgeView(e))
+	}
+	for _, e := range s.graph.In(conceptID, "") {
+		d.In = append(d.In, s.edgeView(e))
+	}
+	for _, e := range s.graph.Requirements(conceptID) {
+		d.Requirements = append(d.Requirements, s.edgeView(e))
+	}
+	seen := map[string]bool{}
+	if s.current != nil {
+		for _, list := range [][]*Instance{s.current.OnScreen, s.current.Instances} {
+			for _, inst := range list {
+				if inst.ConceptID == conceptID && !seen[inst.ID] {
+					seen[inst.ID] = true
+					d.Instances = append(d.Instances, inst)
+				}
+			}
+		}
+	}
+	return d
+}

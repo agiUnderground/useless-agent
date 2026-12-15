@@ -1,0 +1,351 @@
+package conceptspace
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sort"
+	"time"
+)
+
+// Chain item statuses.
+const (
+	StatusAssumed   = "assumed"
+	StatusSatisfied = "satisfied"
+	StatusFailed    = "failed"
+	StatusSkipped   = "skipped"
+	StatusPending   = "pending"
+)
+
+// ChainItem is the evaluation of one requirement edge for one instance.
+type ChainItem struct {
+	Order        int         `json:"order"`
+	EdgeID       string      `json:"edgeId"`
+	Relation     string      `json:"relation"`
+	ConceptID    string      `json:"concept"`
+	ConceptName  string      `json:"conceptName"`
+	P            float64     `json:"p"`     // effective probability (learned)
+	PBase        float64     `json:"pBase"` // seeded probability
+	Optional     bool        `json:"optional"`
+	Status       string      `json:"status"`
+	Conf         float64     `json:"conf"`
+	Contribution float64     `json:"contribution"`
+	Evidence     []*Evidence `json:"evidence,omitempty"`
+	Note         string      `json:"note,omitempty"`
+}
+
+// Instance is one candidate occurrence of a concept on screen.
+type Instance struct {
+	ID           string       `json:"id"`
+	ConceptID    string       `json:"concept"`
+	ConceptName  string       `json:"conceptName"`
+	Rect         Rect         `json:"rect"`
+	Anchor       *Evidence    `json:"anchor"`
+	Prior        float64      `json:"prior"`
+	LogOdds      float64      `json:"logOdds"`
+	Posterior    float64      `json:"posterior"`
+	Identified   bool         `json:"identified"`
+	Rejected     bool         `json:"rejected"`
+	RejectReason string       `json:"rejectReason,omitempty"`
+	Chain        []*ChainItem `json:"chain"`
+	EvaluatedAt  time.Time    `json:"evaluatedAt"`
+}
+
+// Evaluator runs the requirement chain of concepts against one observation.
+type Evaluator struct {
+	s   *Space
+	obs *Observation
+	seq int
+}
+
+// NewEvaluator creates an evaluator for an observation.
+func (s *Space) NewEvaluator(obs *Observation) *Evaluator {
+	return &Evaluator{s: s, obs: obs}
+}
+
+// Evaluate recognizes instances of a concept: probers propose candidates
+// (anchors), each candidate runs the probability-ordered requirement chain,
+// and the posterior combines the evidence. Hard requirements that are not
+// confirmed reject the instance.
+func (ev *Evaluator) Evaluate(ctx context.Context, conceptID string, maxAnchors int) []*Instance {
+	g := ev.s.graph
+	c, ok := g.Get(conceptID)
+	if !ok {
+		return nil
+	}
+	if maxAnchors <= 0 {
+		maxAnchors = ev.s.config.MaxAnchors
+	}
+	var anchors []*Evidence
+	for _, aid := range g.AnchorConcepts(conceptID) {
+		if err := ev.s.ensureEvidence(ctx, ev.obs, aid, 0); err != nil && ctx.Err() != nil {
+			return nil
+		}
+		anchors = append(anchors, ev.obs.Evidence(aid)...)
+	}
+	anchors = topEvidence(anchors, maxAnchors, 0.2)
+
+	reqs := g.Requirements(conceptID)
+	prior := ev.s.Prior(c)
+	out := make([]*Instance, 0, len(anchors))
+	for _, a := range anchors {
+		inst := &Instance{
+			ID:          fmt.Sprintf("i%d", ev.seq+1),
+			ConceptID:   conceptID,
+			ConceptName: c.Name,
+			Rect:        a.Rect,
+			Anchor:      a,
+			Prior:       prior,
+			EvaluatedAt: time.Now(),
+		}
+		ev.seq++
+		ev.runChain(ctx, inst, reqs)
+		out = append(out, inst)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Identified != out[j].Identified {
+			return out[i].Identified
+		}
+		return out[i].Posterior > out[j].Posterior
+	})
+	return out
+}
+
+// runChain walks the requirement chain in probability order. The prober that
+// proposed the candidate is the first piece of evidence (linked through the
+// is-a path when the candidate comes from a more general concept).
+func (ev *Evaluator) runChain(ctx context.Context, inst *Instance, reqs []*Edge) {
+	L := logit(inst.Prior)
+	rejected := false
+	if inst.Anchor != nil {
+		p := ev.s.graph.IsAProbability(inst.ConceptID, inst.Anchor.ConceptID, ev.s.EdgeProb)
+		item := &ChainItem{Order: 0, EdgeID: "anchor:" + inst.Anchor.ID, Relation: "candidate", ConceptID: inst.Anchor.ConceptID,
+			P: round(p, 3), PBase: p, Status: StatusSatisfied, Conf: inst.Anchor.Conf, Evidence: []*Evidence{inst.Anchor}, Note: "proposed by " + inst.Anchor.ProberID}
+		if c, ok := ev.s.graph.Get(inst.Anchor.ConceptID); ok {
+			item.ConceptName = c.Name
+		}
+		item.Contribution = logLR(inst.Anchor.Conf, p, ev.s.FalsePositive(inst.Anchor.ConceptID))
+		L += item.Contribution
+		inst.Chain = append(inst.Chain, item)
+	}
+	for i, e := range reqs {
+		item := &ChainItem{Order: i + 1, EdgeID: e.ID, Relation: e.Relation, ConceptID: e.To, P: ev.s.EdgeProb(e), PBase: e.P, Optional: e.Optional, Status: StatusPending}
+		if c, ok := ev.s.graph.Get(e.To); ok {
+			item.ConceptName = c.Name
+		}
+		if rejected {
+			item.Status = StatusSkipped
+			item.Note = "chain stopped: hard requirement failed"
+			inst.Chain = append(inst.Chain, item)
+			continue
+		}
+		conf, evids, note := ev.check(ctx, inst, e)
+		item.Conf = conf
+		item.Note = note
+		item.Evidence = append(item.Evidence, evids...)
+		switch {
+		case note == StatusAssumed || note == "structural":
+			item.Status = StatusAssumed
+		case conf >= ev.s.config.HardThreshold:
+			item.Status = StatusSatisfied
+		default:
+			item.Status = StatusFailed
+			if !e.Optional {
+				rejected = true
+				inst.Rejected = true
+				inst.RejectReason = fmt.Sprintf("hard requirement not confirmed: %s", item.ConceptName)
+			}
+		}
+		if item.Status != StatusAssumed {
+			item.Contribution = ev.contribution(e, conf, evids)
+		}
+		L += item.Contribution
+		inst.Chain = append(inst.Chain, item)
+	}
+	inst.LogOdds = L
+	inst.Posterior = sigmoid(L)
+	inst.Identified = !rejected && inst.Posterior >= ev.s.config.IdentifyThreshold
+}
+
+// logLR is the log-likelihood ratio of evidence with confidence c for a
+// requirement that holds with probability p and has false-positive rate f.
+func logLR(c, p, f float64) float64 {
+	num := c*p + (1-c)*(1-p)
+	den := c*f + (1-c)*(1-f)
+	return math.Log(max(num, 1e-9) / max(den, 1e-9))
+}
+
+// contribution is the weighted log-likelihood ratio of a requirement result.
+// A constraint on evidence details (e.g. the label text) makes the evidence
+// far more specific, so its false-positive rate shrinks accordingly.
+func (ev *Evaluator) contribution(e *Edge, conf float64, evids []*Evidence) float64 {
+	p := ev.s.EdgeProb(e)
+	f := ev.s.FalsePositive(e.To)
+	for range e.MetaWhere() {
+		f *= 0.1
+	}
+	return ev.s.Reliability(e, evids) * logLR(conf, p, clamp(f, 0.005, 0.99))
+}
+
+// check evaluates one requirement edge for an instance and returns the
+// confidence that the required concept holds, plus the supporting evidence.
+func (ev *Evaluator) check(ctx context.Context, inst *Instance, e *Edge) (float64, []*Evidence, string) {
+	g := ev.s.graph
+	target, ok := g.Get(e.To)
+	if !ok {
+		return 0.5, nil, "unknown concept"
+	}
+	if target.Assumed > 0 {
+		return target.Assumed, nil, StatusAssumed
+	}
+	// A definitional link to a concept that cannot be observed on its own and
+	// has no requirements of its own (e.g. "object requires exist") is
+	// structural: it neither confirms nor refutes the instance.
+	if len(target.Probers) == 0 && len(ev.s.graph.AnchorConcepts(target.ID)) == 0 && len(ev.s.graph.Requirements(target.ID)) == 0 && e.Relation != RelLocated {
+		return 0.5, nil, "structural"
+	}
+	conf := 0.0
+	var evids []*Evidence
+	note := ""
+	if e.Relation == RelLocated && target.Kind == KindRelation {
+		ref, ok := ev.referenceRect(e.MetaString("of"), inst)
+		if !ok {
+			return 0.02, nil, "no reference instance of " + e.MetaString("of")
+		}
+		conf = spatialConf(e.To, inst.Rect, ref)
+		note = fmt.Sprintf("%s of %s", target.Name, e.MetaString("of"))
+		return conf, nil, note
+	}
+	if attr := e.MetaString("attr"); attr != "" && inst.Anchor != nil {
+		if inst.Anchor.DetailString(attr) == e.MetaString("value") {
+			conf = inst.Anchor.DetailFloat(attr + "Conf")
+			if conf <= 0 {
+				conf = inst.Anchor.Conf * 0.8
+			}
+			evids = append(evids, inst.Anchor)
+			note = "attribute of candidate"
+		}
+	}
+	if err := ev.s.ensureEvidence(ctx, ev.obs, e.To, 0); err != nil && ctx.Err() != nil {
+		return conf, evids, note
+	}
+	best := 0.0
+	var bestEv *Evidence
+	for _, cand := range ev.obs.Evidence(e.To) {
+		if !cand.Matches(e.MetaWhere()) || !spatiallyRelated(e, inst, cand) {
+			continue
+		}
+		if cand.Conf > best {
+			best = cand.Conf
+			bestEv = cand
+		}
+	}
+	if bestEv != nil {
+		evids = append(evids, bestEv)
+		if best > conf {
+			conf = best
+		}
+		note = bestEv.ProberID
+	}
+	if conf == 0 {
+		conf = 0.02
+		note = "no evidence"
+	}
+	return conf, evids, note
+}
+
+// referenceRect finds the rect of a reference concept (e.g. the panel that
+// contains the instance) among the evidence collected for it.
+func (ev *Evaluator) referenceRect(conceptID string, inst *Instance) (Rect, bool) {
+	if conceptID == "" {
+		return Rect{}, false
+	}
+	best := Rect{}
+	bestScore := 0.0
+	for _, cand := range ev.obs.Evidence(conceptID) {
+		inter := cand.Rect.Intersection(inst.Rect)
+		score := float64(inter.Area()) / float64(max(1, inst.Rect.Area()))
+		if score > bestScore {
+			bestScore = score
+			best = cand.Rect
+		}
+	}
+	if bestScore <= 0 {
+		return Rect{}, false
+	}
+	return best, true
+}
+
+// spatiallyRelated reports whether evidence of a required concept lies where
+// the relation expects it relative to the instance.
+func spatiallyRelated(e *Edge, inst *Instance, cand *Evidence) bool {
+	switch e.Relation {
+	case RelHasPart:
+		cx, cy := cand.Rect.Center()
+		return inst.Rect.Pad(3).ContainsPoint(cx, cy) || inst.Rect.ContainmentOf(cand.Rect) >= 0.6
+	case RelHasShape:
+		return inst.Rect.IoU(cand.Rect) >= 0.4 || cand.Rect.ContainmentOf(inst.Rect) >= 0.8
+	default: // requires: overlapping, or one contains the other
+		return inst.Rect.Overlaps(cand.Rect) && (inst.Rect.ContainmentOf(cand.Rect) >= 0.6 || cand.Rect.ContainmentOf(inst.Rect) >= 0.6)
+	}
+}
+
+// spatialConf grades a spatial relation between a rect and its reference.
+func spatialConf(relation string, a, ref Rect) float64 {
+	if ref.Area() == 0 || a.Area() == 0 {
+		return 0.02
+	}
+	cx, cy := a.Center()
+	switch relation {
+	case "rel.inside":
+		return clamp01(ref.ContainmentOf(a) * 1.05)
+	case "rel.top":
+		t := float64(cy-ref.Y0) / float64(ref.H())
+		return clamp01(1 - t/0.35)
+	case "rel.bottom":
+		t := float64(cy-ref.Y0) / float64(ref.H())
+		return clamp01(1 - (1-t)/0.35)
+	case "rel.left":
+		u := float64(cx-ref.X0) / float64(ref.W())
+		return clamp01(1 - u/0.35)
+	case "rel.right":
+		u := float64(cx-ref.X0) / float64(ref.W())
+		return clamp01(1 - (1-u)/0.35)
+	case "rel.left-end":
+		return clamp01(1 - float64(cx-ref.X0)/(0.15*float64(ref.W())))
+	case "rel.right-end":
+		return clamp01(1 - float64(ref.X1-cx)/(0.15*float64(ref.W())))
+	case "rel.above":
+		gap := ref.Y0 - a.Y1
+		if gap < -4 {
+			return 0.02
+		}
+		return clamp01(1 - float64(gap)/200)
+	case "rel.below":
+		gap := a.Y0 - ref.Y1
+		if gap < -4 {
+			return 0.02
+		}
+		return clamp01(1 - float64(gap)/200)
+	case "rel.near":
+		return clamp01(1 - rectDistance(a, ref)/150)
+	}
+	return 0.5
+}
+
+// rectDistance is the gap between two rectangles (0 when overlapping).
+func rectDistance(a, b Rect) float64 {
+	dx := 0
+	if a.X1 < b.X0 {
+		dx = b.X0 - a.X1
+	} else if b.X1 < a.X0 {
+		dx = a.X0 - b.X1
+	}
+	dy := 0
+	if a.Y1 < b.Y0 {
+		dy = b.Y0 - a.Y1
+	} else if b.Y1 < a.Y0 {
+		dy = a.Y0 - b.Y1
+	}
+	return math.Hypot(float64(dx), float64(dy))
+}

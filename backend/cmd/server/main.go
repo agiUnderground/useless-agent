@@ -78,6 +78,10 @@ func main() {
 	mux.HandleFunc("/task-cancel", httpHandlers.TaskCancelHandler)
 	mux.HandleFunc("/user-assist", httpHandlers.UserAssistHandler)
 	mux.HandleFunc("/execution-state", httpHandlers.ExecutionStateHandler)
+	mux.HandleFunc("/concept-space/state", httpHandlers.ConceptSpaceStateHandler)
+	mux.HandleFunc("/concept-space/frame", httpHandlers.ConceptSpaceFrameHandler)
+	mux.HandleFunc("/concept-space/graph", httpHandlers.ConceptSpaceGraphHandler)
+	mux.HandleFunc("/concept-space/observe", httpHandlers.ConceptSpaceObserveHandler)
 	mux.HandleFunc("/ping", httpHandlers.PingHandler)
 
 	// Persistence & Auth API routes
