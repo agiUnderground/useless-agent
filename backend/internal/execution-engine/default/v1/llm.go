@@ -259,7 +259,7 @@ func breakGoalIntoSubtasks(ctx context.Context, llmAccess executionengine.LLM, p
 		},
 		{
 			Role:    llm.RoleUser,
-			Content: `Environment: Ubuntu Linux, xfce4 desktop (X11). Break down the user's goal into small, easily verifiable steps. Do not split very simple goals (for example, "press alt + F4 hotkeys"). Return a JSON array, not a single object. Example: [{"id": 1, "description": "click on applications menu button"}, {"id": 2, "description": "click on 'web browser' submenu or similar (e.g. 'internet' -> 'firefox')"}, {"id": 3, "description": "move cursor to the middle of Firefox header"}, {"id": 4, "description": "drag firefox window by header to the left side of the screen"}]. Goal: ` + goal,
+			Content: `Environment: Linux desktop (X11, any desktop environment or window manager). Break down the user's goal into small, easily verifiable steps. Do not split very simple goals (for example, "press alt + F4 hotkeys"). Return a JSON array, not a single object. Example: [{"id": 1, "description": "click on applications menu button"}, {"id": 2, "description": "click on 'web browser' submenu or similar (e.g. 'internet' -> 'firefox')"}, {"id": 3, "description": "move cursor to the middle of Firefox header"}, {"id": 4, "description": "drag firefox window by header to the left side of the screen"}]. Goal: ` + goal,
 		},
 	}
 
@@ -291,7 +291,7 @@ func isGoalAchieved(ctx context.Context, llmAccess executionengine.LLM, provider
 		},
 		{
 			Role: llm.RoleUser,
-			Content: `Environment: Ubuntu Linux, xfce4 desktop (X11).
+			Content: `Environment: Linux desktop (X11, any desktop environment or window manager).
 Goal: ` + goal + `
 
 Current state:
@@ -341,7 +341,7 @@ func isMainGoalAchieved(ctx context.Context, llmAccess executionengine.LLM, prov
 		},
 		{
 			Role: llm.RoleUser,
-			Content: `Environment: Ubuntu Linux, xfce4 desktop (X11).
+			Content: `Environment: Linux desktop (X11, any desktop environment or window manager).
 Main goal: ` + mainGoal + `
 Completed subtasks (may be only part of the main goal): ` + strconv.Quote(strings.Join(completedSubtasks, "\n")) + `
 
@@ -386,7 +386,7 @@ func replanSubtasks(ctx context.Context, llmAccess executionengine.LLM, provider
 		},
 		{
 			Role: llm.RoleUser,
-			Content: `Environment: Ubuntu Linux, xfce4 desktop (X11).
+			Content: `Environment: Linux desktop (X11, any desktop environment or window manager).
 Main goal: ` + mainGoal + `
 Already completed subtasks: ` + strconv.Quote(strings.Join(completedSubtasks, "\n")) + `
 Verifier feedback about what is still missing: ` + verifierFeedback + `
@@ -679,7 +679,7 @@ func sendMessageToLLM(ctx context.Context, llmAccess executionengine.LLM, provid
 		},
 		{
 			Role: llm.RoleUser,
-			Content: `Environment: Ubuntu Linux, xfce4 desktop (X11), 1920x1080 screen. Prefer neovim for writing or editing files and tmux when working with two or more files.
+			Content: `Environment: Linux desktop (X11, any desktop environment or window manager), 1920x1080 screen. Prefer neovim for writing or editing files and tmux when working with two or more files.
 
 Screen state:
 - Bounding boxes: ` + bboxes + `

@@ -49,7 +49,7 @@ Currently supported models:
 
 Models tagged `FREE` in the model picker are free by their model ID only (OpenRouter `:free`). A model whose "free tier" merely depends on the account's billing or plan (the same model ID is billed on the paid tier, e.g. Gemini or Groq) is treated as a paid model and is not tagged. If a model is free for **your** account, tag it yourself with the `freeModels` array of its provider in `config.json`. The `models` and `freeModels` arrays in `config.json` **add to** the built-in catalog (they never replace it), so models added by updates always show up; custom models you list there simply come first. Star (☆) your favorite models in the picker to keep them at the top of the list; stars are saved per user.
 
-**Environment**: Only works on - `Linux + xfce + X11`.  
+**Environment**: Only works on - `Linux + X11`. Any desktop environment or window manager on an X11 display works (a headless Xvfb display too).  
 
 # Donations 
 
@@ -104,12 +104,17 @@ For more information, see [DOCKER_README.md](DOCKER_README.md).
 * `go build`
 
 ### How to prepare headless vm:
-Scripts - "assets/scripts"
+Scripts - "assets/scripts". Any desktop environment or window manager can run on the virtual X11 display; `xfce4.service` is just one example session (XFCE) and can be replaced by the session of your choice.
 ```bash
 sudo apt update && sudo add-apt-repository ppa:alex-p/tesseract-ocr5 && sudo apt install -y \
-  xfce4 xvfb tesseract-ocr-eng tesseract-ocr libtesseract5 libleptonica-dev libtesseract-dev
-sudo apt remove -y xfce4-screensaver
-sudo systemctl enable --now xvfb.service xfce4.service
+  xvfb tesseract-ocr-eng tesseract-ocr libtesseract5 libleptonica-dev libtesseract-dev
+sudo systemctl enable --now xvfb.service
+```
+
+To run the example XFCE session from `assets/scripts` instead of your own desktop session:
+```bash
+sudo apt install -y xfce4 && sudo apt remove -y xfce4-screensaver
+sudo systemctl enable --now xfce4.service
 ```
 
 ### How to establish a secure tunnel between client and remote server:
