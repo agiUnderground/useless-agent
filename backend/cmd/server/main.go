@@ -41,6 +41,14 @@ func main() {
 	}
 	log.Printf("SQLite database initialized at %s", dbPath)
 
+	// Disposable containers are purged by docker-controller on its own startup;
+	// drop the inventory rows that pointed at them.
+	if n, err := db.DeleteAllDisposableServers(); err != nil {
+		log.Printf("Warning: could not remove disposable inventory rows: %v", err)
+	} else if n > 0 {
+		log.Printf("Removed %d disposable inventory row(s) from a previous session", n)
+	}
+
 	if err := screenshot.SuppressXGBLogs(); err != nil {
 		log.Fatalf("Failed to suppress xgb logs: %v", err)
 	}

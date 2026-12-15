@@ -231,6 +231,33 @@ func (c *dockerClient) managedCount() (int, error) {
 	return len(list), nil
 }
 
+// purgeManaged removes every disposable container and its private data volume
+// left over from a previous session. Disposables are per-session by design, so
+// a compose restart must not resurrect them.
+func (c *dockerClient) purgeManaged() (int, error) {
+	var list []struct {
+		ID    string   `json:"Id"`
+		Names []string `json:"Names"`
+	}
+	filters := `{"label":["` + labelManaged + `=true"]}`
+	path := "/containers/json?all=1&filters=" + url.QueryEscape(filters)
+	if err := c.do("GET", path, nil, &list); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, item := range list {
+		if err := c.remove(item.ID); err != nil {
+			log.Printf("purge: remove %s: %v", item.ID, err)
+			continue
+		}
+		if len(item.Names) > 0 {
+			_ = c.removeVolume(strings.TrimPrefix(item.Names[0], "/"))
+		}
+		n++
+	}
+	return n, nil
+}
+
 func (c *dockerClient) remove(id string) error {
 	return c.do("DELETE", "/containers/"+id+"?force=1&v=1", nil, nil)
 }
@@ -468,6 +495,18 @@ func main() {
 		log.Print("no shared token available (set CONTROLLER_TOKEN or mount a writable volume at " + tokenFile + "): disposable containers are disabled")
 	}
 	d := newDockerClient()
+	// Disposables never survive a restart: purge what the previous session left.
+	for attempt := 1; attempt <= 5; attempt++ {
+		n, err := d.purgeManaged()
+		if err == nil {
+			if n > 0 {
+				log.Printf("purged %d disposable container(s) from a previous session", n)
+			}
+			break
+		}
+		log.Printf("purging disposable containers (attempt %d): %v", attempt, err)
+		time.Sleep(2 * time.Second)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", withAuth(handleHealth(d)))

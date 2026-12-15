@@ -905,6 +905,21 @@ func UpdateInventoryServer(userID, id, name, ip, description string) (*Inventory
 	return s, nil
 }
 
+// DeleteAllDisposableServers removes every disposable inventory row. Called at
+// startup: the docker-controller purges the containers themselves, so the rows
+// would only point at servers that no longer exist.
+func DeleteAllDisposableServers() (int64, error) {
+	conn, err := getDB()
+	if err != nil {
+		return 0, err
+	}
+	res, err := conn.Exec(`DELETE FROM inventory_servers WHERE is_disposable = 1`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // DeleteInventoryServer deletes an inventory server owned by userID.
 func DeleteInventoryServer(userID, id string) error {
 	conn, err := getDB()
