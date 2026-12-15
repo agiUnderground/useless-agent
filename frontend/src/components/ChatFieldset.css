@@ -360,13 +360,14 @@
 }
 
 .model-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  width: 32px;
+  width: 28px;
+  height: 28px;
   margin-right: 2px;
   color: #666;
-  font-size: 28px;
-  line-height: 1;
-  text-align: center;
   cursor: pointer;
   user-select: none;
   transition: color 0.15s ease;
@@ -380,7 +381,24 @@
 
 .model-star-btn.active {
   color: #f5c542;
-  text-shadow: 0 0 6px rgba(245, 197, 66, 0.55);
+}
+
+.model-star-btn svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+
+.model-star-btn svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.model-star-btn.active svg path {
+  fill: currentColor;
 }
 
 .model-star-btn.active:hover,
