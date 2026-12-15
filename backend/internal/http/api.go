@@ -274,6 +274,25 @@ func WorkspaceByIDHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	wsID := parts[0]
 
+	// /api/workspaces/{id}/selection — picker state (model, execution engine)
+	if len(parts) == 2 && parts[1] == "selection" {
+		if r.Method != http.MethodPut {
+			writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
+			return
+		}
+		var sel db.WorkspaceSelection
+		if err := json.NewDecoder(r.Body).Decode(&sel); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "Invalid JSON payload")
+			return
+		}
+		if err := db.SetWorkspaceSelection(user.ID, wsID, sel); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"result": "saved"})
+		return
+	}
+
 	// /api/workspaces/{id}/state
 	if len(parts) == 2 && parts[1] == "state" {
 		if r.Method != http.MethodPut {

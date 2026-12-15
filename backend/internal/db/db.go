@@ -74,16 +74,72 @@ type WorkspaceTask struct {
 }
 
 type WorkspaceWithState struct {
-	ID           string             `json:"id"`
-	Name         string             `json:"name"`
-	IsDefault    bool               `json:"isDefault"`
-	FPS          int                `json:"fps"`
-	TokenUsage   int                `json:"tokenUsage"`
-	NetworkUsage int64              `json:"networkUsage"`
-	CreatedAt    int64              `json:"createdAt"`
-	UpdatedAt    int64              `json:"updatedAt"`
-	Sessions     []WorkspaceSession `json:"sessions"`
-	Tasks        []WorkspaceTask    `json:"tasks"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	IsDefault    bool                `json:"isDefault"`
+	FPS          int                 `json:"fps"`
+	TokenUsage   int                 `json:"tokenUsage"`
+	NetworkUsage int64               `json:"networkUsage"`
+	CreatedAt    int64               `json:"createdAt"`
+	UpdatedAt    int64               `json:"updatedAt"`
+	Sessions     []WorkspaceSession  `json:"sessions"`
+	Tasks        []WorkspaceTask     `json:"tasks"`
+	Selection    *WorkspaceSelection `json:"selection,omitempty"`
+}
+
+// WorkspaceSelection is the picker state of a workspace, persisted so a browser
+// reload keeps the chosen model and execution engine.
+type WorkspaceSelection struct {
+	Model  *ModelSelection  `json:"model,omitempty"`
+	Engine *EngineSelection `json:"engine,omitempty"`
+}
+
+type ModelSelection struct {
+	ModelID       string `json:"modelId"`
+	Provider      string `json:"provider"`
+	ThinkingLevel string `json:"thinkingLevel"`
+}
+
+type EngineSelection struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// decodeWorkspaceSelection parses the stored selection JSON; "" or invalid data
+// means "no selection".
+func decodeWorkspaceSelection(raw string) *WorkspaceSelection {
+	if raw == "" {
+		return nil
+	}
+	var sel WorkspaceSelection
+	if err := json.Unmarshal([]byte(raw), &sel); err != nil {
+		return nil
+	}
+	if sel.Model == nil && sel.Engine == nil {
+		return nil
+	}
+	return &sel
+}
+
+// SetWorkspaceSelection persists the picker state of a workspace.
+func SetWorkspaceSelection(userID, workspaceID string, sel WorkspaceSelection) error {
+	conn, err := getDB()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(sel)
+	if err != nil {
+		return err
+	}
+	res, err := conn.Exec(`UPDATE workspaces SET selection = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		string(encoded), time.Now().UnixMilli(), workspaceID, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 type InventoryServer struct {
@@ -244,6 +300,7 @@ func InitDB(dbPath string) error {
 		`ALTER TABLE users ADD COLUMN active_workspace_id TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE users ADD COLUMN starred_models TEXT NOT NULL DEFAULT '[]';`,
 		`ALTER TABLE workspaces ADD COLUMN fps INTEGER NOT NULL DEFAULT 5;`,
+		`ALTER TABLE workspaces ADD COLUMN selection TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE workspaces ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE workspaces ADD COLUMN network_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE inventory_servers ADD COLUMN is_disposable INTEGER NOT NULL DEFAULT 0;`,
@@ -502,7 +559,7 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 	}
 
 	rows, err := conn.Query(`
-		SELECT id, name, is_default, fps, token_usage, network_usage, created_at, updated_at
+		SELECT id, name, is_default, fps, token_usage, network_usage, created_at, updated_at, selection
 		FROM workspaces
 		WHERE user_id = ?
 		ORDER BY is_default DESC, created_at ASC
@@ -515,10 +572,12 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 	for rows.Next() {
 		var ws WorkspaceWithState
 		var isDef int
-		if err := rows.Scan(&ws.ID, &ws.Name, &isDef, &ws.FPS, &ws.TokenUsage, &ws.NetworkUsage, &ws.CreatedAt, &ws.UpdatedAt); err != nil {
+		var selection string
+		if err := rows.Scan(&ws.ID, &ws.Name, &isDef, &ws.FPS, &ws.TokenUsage, &ws.NetworkUsage, &ws.CreatedAt, &ws.UpdatedAt, &selection); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
+		ws.Selection = decodeWorkspaceSelection(selection)
 		if ws.FPS <= 0 {
 			ws.FPS = 5
 		}

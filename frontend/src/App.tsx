@@ -150,6 +150,17 @@ const App: React.FC = () => {
         if (cancelled) return;
         const list = wsRes.workspaces || [];
         setWorkspaces(list);
+        // Restore the picker state saved for each workspace (model, engine).
+        setModelSelectionByWorkspace((prev) => {
+          const next = { ...prev };
+          for (const ws of list) if (ws.selection?.model && !next[ws.id]) next[ws.id] = ws.selection.model;
+          return next;
+        });
+        setEngineSelectionByWorkspace((prev) => {
+          const next = { ...prev };
+          for (const ws of list) if (ws.selection?.engine && !next[ws.id]) next[ws.id] = ws.selection.engine;
+          return next;
+        });
         setInventory(invRes.servers || []);
 
         const preferredWs =
@@ -872,32 +883,41 @@ const App: React.FC = () => {
                     initialModelSelection={modelSelectionByWorkspace[activeWorkspace.id] ?? null}
                     starredModels={starredModels}
                     onToggleStarModel={toggleStarredModel}
-                    onModelSelectionChange={(selection) =>
-                      setModelSelectionByWorkspace((prev) => {
-                        const current = prev[activeWorkspace.id];
-                        if (
-                          current?.modelId === selection.modelId &&
-                          current?.provider === selection.provider &&
-                          current?.thinkingLevel === selection.thinkingLevel
-                        ) {
-                          return prev;
-                        }
-                        return { ...prev, [activeWorkspace.id]: selection };
-                      })
-                    }
+                    onModelSelectionChange={(selection) => {
+                      const current = modelSelectionByWorkspace[activeWorkspace.id];
+                      if (
+                        current?.modelId === selection.modelId &&
+                        current?.provider === selection.provider &&
+                        current?.thinkingLevel === selection.thinkingLevel
+                      ) {
+                        return;
+                      }
+                      setModelSelectionByWorkspace((prev) => ({ ...prev, [activeWorkspace.id]: selection }));
+                      if (auth) {
+                        api
+                          .setWorkspaceSelection(auth.token, activeWorkspace.id, {
+                            model: selection,
+                            engine: engineSelectionByWorkspace[activeWorkspace.id] ?? null,
+                          })
+                          .catch((err) => console.error('Failed to persist model selection:', err));
+                      }
+                    }}
                     initialEngineSelection={engineSelectionByWorkspace[activeWorkspace.id] ?? null}
-                    onEngineSelectionChange={(selection) =>
-                      setEngineSelectionByWorkspace((prev) => {
-                        const current = prev[activeWorkspace.id];
-                        if (
-                          current?.name === selection.name &&
-                          current?.version === selection.version
-                        ) {
-                          return prev;
-                        }
-                        return { ...prev, [activeWorkspace.id]: selection };
-                      })
-                    }
+                    onEngineSelectionChange={(selection) => {
+                      const current = engineSelectionByWorkspace[activeWorkspace.id];
+                      if (current?.name === selection.name && current?.version === selection.version) {
+                        return;
+                      }
+                      setEngineSelectionByWorkspace((prev) => ({ ...prev, [activeWorkspace.id]: selection }));
+                      if (auth) {
+                        api
+                          .setWorkspaceSelection(auth.token, activeWorkspace.id, {
+                            model: modelSelectionByWorkspace[activeWorkspace.id] ?? null,
+                            engine: selection,
+                          })
+                          .catch((err) => console.error('Failed to persist engine selection:', err));
+                      }
+                    }}
                     onZoomOut={() => setIsExpanded(false)}
                     onPersistState={handlePersistWorkspaceState}
                     onSaveRecording={handleSaveRecording}

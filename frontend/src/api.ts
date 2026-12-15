@@ -38,6 +38,11 @@ export interface PersistedTask {
   completedAt?: number;
 }
 
+export interface WorkspaceSelection {
+  model?: { modelId: string; provider: string; thinkingLevel: string } | null;
+  engine?: { name: string; version: string } | null;
+}
+
 export interface ExecutionEngineOption {
   name: string;
   version: string;
@@ -56,6 +61,7 @@ export interface WorkspaceData {
   updatedAt: number;
   sessions: PersistedSession[];
   tasks: PersistedTask[];
+  selection?: WorkspaceSelection;
 }
 
 export interface InventoryServer {
@@ -175,6 +181,12 @@ export const api = {
   deleteWorkspace(token: string, id: string) {
     return apiFetch<{ result: string }>(`/api/workspaces/${encodeURIComponent(id)}`, token, {
       method: 'DELETE',
+    });
+  },
+  setWorkspaceSelection(token: string, id: string, selection: WorkspaceSelection) {
+    return apiFetch<{ result: string }>(`/api/workspaces/${encodeURIComponent(id)}/selection`, token, {
+      method: 'PUT',
+      body: JSON.stringify(selection),
     });
   },
   setActiveWorkspace(token: string, activeWorkspaceId: string) {
