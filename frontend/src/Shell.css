@@ -5,24 +5,25 @@
    the only signal: it marks "you are here" and "running". */
 
 :root {
-  --shell-bg-canvas: #0e0e10;
-  --shell-bg-rail: #0e0e10;
-  --shell-bg-sidebar: #151517;
-  --shell-bg-surface: #1b1b1e;
-  --shell-bg-elevated: #202024;
-  --shell-bg-input: #101012;
-  --shell-border-subtle: #242428;
-  --shell-border-default: #2e2e33;
-  --shell-border-strong: #3e3e46;
-  --shell-text-primary: #ececee;
-  --shell-text-secondary: #9d9da6;
-  --shell-text-muted: #63636c;
-  --shell-gold: #f5be0b;
-  --shell-gold-hover: #ffd038;
-  --shell-gold-subtle: rgba(245, 190, 11, 0.1);
-  --shell-gold-border: rgba(245, 190, 11, 0.34);
-  --shell-danger: #ef4444;
-  --shell-danger-subtle: rgba(239, 68, 68, 0.12);
+  --shell-bg-canvas: #0d0f12;
+  --shell-bg-rail: #0b0d10;
+  --shell-bg-sidebar: #121417;
+  --shell-bg-surface: #191c20;
+  --shell-bg-elevated: #1f2328;
+  --shell-bg-input: #0e1013;
+  --shell-border-subtle: #22262c;
+  --shell-border-default: #2c313a;
+  --shell-border-strong: #3a404b;
+  --shell-text-primary: #e7e9ec;
+  --shell-text-secondary: #9aa1ab;
+  --shell-text-muted: #5f6772;
+  --shell-accent: #e7e9ec;
+  --shell-accent-subtle: rgba(231, 233, 236, 0.08);
+  --shell-accent-border: rgba(231, 233, 236, 0.3);
+  --shell-brand: #ffc107;
+  --shell-running: #5fd3a0;
+  --shell-danger: #e0524f;
+  --shell-danger-subtle: rgba(224, 82, 79, 0.1);
   --shell-header-height: 56px;
   --shell-footer-height: 56px;
   --shell-gutter: 12px;
@@ -75,7 +76,7 @@
   width: 12px;
   height: 12px;
   border-radius: 3px;
-  background: var(--shell-gold);
+  background: var(--shell-brand);
   flex-shrink: 0;
 }
 
@@ -131,13 +132,13 @@
 .kill-switch-btn:focus-visible,
 .shell-logout-btn:focus-visible,
 .workspace-delete-btn:focus-visible {
-  outline: 2px solid var(--shell-gold);
+  outline: 2px solid var(--shell-accent);
   outline-offset: 1px;
 }
 
 .shell-nav-btn.active {
   background: var(--shell-bg-elevated);
-  color: var(--shell-gold);
+  color: var(--shell-accent);
 }
 
 /* "You are here" marker: flush with the rail's left edge. */
@@ -149,7 +150,7 @@
   bottom: 10px;
   width: 2px;
   border-radius: 0 2px 2px 0;
-  background: var(--shell-gold);
+  background: var(--shell-accent);
 }
 
 .shell-nav-icon {
@@ -179,7 +180,7 @@
   border-radius: 8px;
   background: var(--shell-bg-elevated);
   border: 1px solid var(--shell-border-default);
-  color: var(--shell-gold);
+  color: var(--shell-accent);
   font-size: 11px;
   font-weight: 600;
   display: flex;
@@ -209,8 +210,8 @@
 }
 
 .shell-logout-btn:hover {
-  background: var(--shell-danger-subtle);
-  color: var(--shell-danger);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--shell-text-primary);
 }
 
 /* ==========================================================================
@@ -282,9 +283,9 @@
 }
 
 .new-workspace-icon-btn:hover {
-  background: var(--shell-gold-subtle);
-  border-color: var(--shell-gold-border);
-  color: var(--shell-gold);
+  background: var(--shell-accent-subtle);
+  border-color: var(--shell-border-strong);
+  color: var(--shell-text-primary);
 }
 
 .workspaces-create-panel {
@@ -303,7 +304,7 @@
   height: 34px;
   box-sizing: border-box;
   background: var(--shell-bg-input);
-  border: 1px solid var(--shell-gold-border);
+  border: 1px solid var(--shell-border-default);
   border-radius: var(--shell-radius);
   padding: 0 10px;
   color: var(--shell-text-primary);
@@ -313,8 +314,8 @@
 }
 
 .new-workspace-input:focus {
-  border-color: var(--shell-gold);
-  box-shadow: 0 0 0 2px rgba(245, 190, 11, 0.14);
+  border-color: var(--shell-accent-border);
+  box-shadow: 0 0 0 2px rgba(231, 233, 236, 0.1);
 }
 
 .new-workspace-input::placeholder {
@@ -339,14 +340,14 @@
 }
 
 .new-workspace-confirm {
-  background: var(--shell-gold);
-  color: #111113;
+  background: var(--shell-accent);
+  color: #0b0d10;
   border: none;
   font-weight: 600;
 }
 
 .new-workspace-confirm:hover:not(:disabled) {
-  background: var(--shell-gold-hover);
+  background: #ffffff;
 }
 
 .new-workspace-confirm:disabled {
@@ -465,7 +466,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--shell-gold);
+  color: var(--shell-running);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
@@ -475,7 +476,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--shell-gold);
+  background: var(--shell-running);
   animation: wsPulse 1.8s ease-in-out infinite;
 }
 
@@ -507,7 +508,7 @@
   background: transparent;
   border: 1px solid var(--shell-border-default);
   border-radius: var(--shell-radius);
-  color: var(--shell-text-muted);
+  color: var(--shell-text-secondary);
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
   font-weight: 500;
@@ -516,9 +517,15 @@
 }
 
 .kill-switch-btn:hover:not(:disabled) {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.45);
+  color: #f2a3a1;
+  border-color: rgba(224, 82, 79, 0.55);
   background: var(--shell-danger-subtle);
+}
+
+.kill-switch-btn:hover:not(:disabled) .kill-switch-count {
+  border-color: rgba(224, 82, 79, 0.4);
+  background: var(--shell-danger-subtle);
+  color: #f2a3a1;
 }
 
 .kill-switch-btn:disabled {
@@ -540,9 +547,9 @@
   padding: 1px 5px;
   box-sizing: border-box;
   border-radius: 4px;
-  border: 1px solid rgba(239, 68, 68, 0.28);
-  background: rgba(239, 68, 68, 0.12);
-  color: #f87171;
+  border: 1px solid var(--shell-border-default);
+  background: var(--shell-bg-elevated);
+  color: var(--shell-text-secondary);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.4;
@@ -582,8 +589,8 @@
 
 .workspace-preview-frame:hover {
   transform: scale(1.016);
-  border-color: var(--shell-gold-border);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(245, 190, 11, 0.16);
+  border-color: var(--shell-border-strong);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.82);
 }
 
 .workspace-scaled-inner {
@@ -666,8 +673,8 @@
 .workspace-zoom-out-btn:hover {
   opacity: 1;
   background: var(--shell-bg-elevated);
-  border-color: var(--shell-gold-border);
-  color: var(--shell-gold);
+  border-color: var(--shell-border-strong);
+  color: var(--shell-text-primary);
 }
 
 .workspace-zoom-out-kbd {
@@ -763,8 +770,8 @@
 
 .shell-modal-danger {
   height: 34px;
-  background: #dc2626;
-  border: 1px solid #ef4444;
+  background: #c9413e;
+  border: 1px solid var(--shell-danger);
   color: #fff;
   border-radius: 6px;
   padding: 0 14px;
@@ -776,7 +783,7 @@
 }
 
 .shell-modal-danger:hover {
-  background: #ef4444;
+  background: var(--shell-danger);
 }
 
 .kill-switch-progress {

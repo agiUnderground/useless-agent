@@ -1,0 +1,18 @@
+# Development override: the frontend runs Vite's dev server with hot reload and
+# the source directory bind-mounted, so edits show up in the browser instantly
+# without rebuilding the image:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d frontend
+# (A plain `docker compose up -d frontend` goes back to the built image.)
+services:
+  frontend:
+    build: !reset []
+    image: node:26-alpine
+    working_dir: /app
+    command: sh -c "npm ci --prefer-offline && npm run dev -- --host 0.0.0.0 --port 80"
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    environment:
+      - CHOKIDAR_USEPOLLING=1
+volumes:
+  frontend-node-modules:
