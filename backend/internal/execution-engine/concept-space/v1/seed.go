@@ -103,7 +103,7 @@ func SeedGraph() *Graph {
 	add("geo.rectangle", "rectangle", "a form with four straight edges and four right angles", KindGeo, prior(0.8), fpr(0.6), probes("pixel.regions"))
 	add("geo.square", "square", "a rectangle with four equal sides", KindGeo, prior(0.5), fpr(0.5), probes("pixel.regions"))
 	add("geo.triangle", "triangle", "a form with three straight edges", KindGeo, prior(0.2), fpr(0.4))
-	add("geo.ring", "ring", "a form bounded by a closed curved line", KindGeo, prior(0.3), fpr(0.4), probes("pixel.regions"))
+	add("geo.ring", "ring", "a form bounded by a closed curved line", KindGeo, prior(0.3), fpr(0.4))
 	for _, id := range []string{"geo.dot", "geo.line", "geo.rectangle", "geo.triangle", "geo.ring"} {
 		e(id, "geo.form", RelIsA, 1.0, nil)
 		e(id, "not-physical", RelIsA, 0.9, nil)
@@ -157,20 +157,20 @@ func SeedGraph() *Graph {
 	add("xfce", "Xfce", "a desktop environment", KindDesktop, prior(0.5), fpr(0.2))
 	add("desktop", "desktop", "the background of the screen", KindDesktop, prior(0.9), fpr(0.4))
 	add("desktop.cursor", "cursor", "the pointer moved by the mouse", KindDesktop, prior(0.95), fpr(0.2), probes("x.cursor"), salient())
-	add(CPanel, "panel", "a long strip at a screen edge that holds buttons", KindDesktop, prior(0.8), fpr(0.15), probes("pixel.panel", "pixel.regions", "x11.windows"), salient())
+	add(CPanel, "panel", "a long strip at a screen edge that holds buttons", KindDesktop, prior(0.8), fpr(0.15), probes("pixel.panel", "pixel.regions"), salient())
 	add("desktop.dock", "dock", "a short panel, usually at the bottom", KindDesktop, prior(0.5), fpr(0.2))
 	add("desktop.button", "button", "a rectangle that reacts to a click", KindDesktop, prior(0.5), fpr(0.3), aliases("button"), taskable())
 	add(CPanelButton, "panel button", "a button inside a panel", KindDesktop, prior(0.6), fpr(0.25), probes("pixel.panel-items"), salient())
-	add(CLabel, "label", "text on the screen that names something", KindDesktop, prior(0.7), fpr(0.3), probes("ocr.text"), salient())
+	add(CLabel, "text", "a run of glyph-like pixel clusters: text (which word is a learned pixel pattern)", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.text"), salient())
 	add(CIcon, "icon", "a small picture that stands for something", KindDesktop, prior(0.6), fpr(0.15), probes("pixel.icon"), salient())
-	add(CMenu, "menu", "a popup list of choices", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu", "x11.windows"), salient())
-	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("x11.windows", "pixel.regions"), salient())
+	add(CMenu, "menu", "a popup list of choices", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu"), salient())
+	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions"), salient())
 	add("desktop.window-header", "header", "the strip at the top of a window with its title and buttons", KindDesktop, prior(0.8), fpr(0.3))
 	add("desktop.window-button", "window button", "a button in a window header", KindDesktop, prior(0.7), fpr(0.3))
 	add("desktop.window-button.close", "close button", "closes the window", KindDesktop, prior(0.8), fpr(0.1))
 	add("desktop.window-button.maximize", "maximize button", "makes the window fill the screen", KindDesktop, prior(0.7), fpr(0.1))
 	add("desktop.window-button.minimize", "minimize button", "hides the window", KindDesktop, prior(0.7), fpr(0.1))
-	add(CApplicationsButton, "applications button", "the button that opens the applications menu", KindDesktop, prior(0.35), fpr(0.03),
+	add(CApplicationsButton, "applications button", "the button that opens the applications menu", KindDesktop, prior(0.35), fpr(0.03), probes("pixel.prototype"),
 		aliases("applications button", "applications menu", "applications", "app menu", "apps button", "whisker menu", "start menu", "menu button"),
 		salient(), taskable())
 
@@ -251,7 +251,7 @@ func SeedGraph() *Graph {
 	e("desktop.window-button.minimize", "rel.right", RelLocated, 0.7, map[string]any{"of": "desktop.window-header"})
 
 	e(CApplicationsButton, CPanelButton, RelIsA, 0.98, nil)
-	e(CApplicationsButton, CLabel, RelRequires, 0.7, map[string]any{"optional": true, "where": map[string]any{"text": "applications"}})
+	e(CApplicationsButton, CLabel, RelRequires, 0.7, map[string]any{"optional": true, "where": map[string]any{"glyphs": 5}})
 	e(CApplicationsButton, CIcon, RelHasPart, 0.6, map[string]any{"optional": true})
 	e(CApplicationsButton, "rel.left-end", RelLocated, 0.8, map[string]any{"of": CPanel})
 	e(CApplicationsButton, CMenu, RelExpect, 0.9, map[string]any{"after": CAbstractActClick, "minMs": 150, "maxMs": 2500, "spatial": "rel.below"})

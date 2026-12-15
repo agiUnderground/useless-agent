@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/jpeg"
 	"log"
+	"math/rand"
 	"sort"
 	"strings"
 	"sync"
@@ -14,8 +15,8 @@ import (
 )
 
 // Evidence is a prober's finding: "concept X is present around Rect with
-// confidence Conf". Details carry prober-specific attributes (text, shape,
-// class...) that requirement edges can constrain.
+// confidence Conf". Details carry prober-specific attributes (shape, colors,
+// glyph counts...) that requirement edges can constrain.
 type Evidence struct {
 	ID        string         `json:"id"`
 	ConceptID string         `json:"concept"`
@@ -86,11 +87,13 @@ type ProberRun struct {
 	Scope     string    `json:"scope"`
 	LatencyMs float64   `json:"latencyMs"`
 	Hits      int       `json:"hits"`
+	Pixels    int       `json:"pixels"`
 	At        time.Time `json:"at"`
 }
 
 // Scope narrows a prober to a region proposed for a concept.
 type Scope struct {
+	Space     *Space
 	ConceptID string
 	Rect      Rect
 	Anchor    *Evidence
@@ -105,14 +108,16 @@ func (s Scope) Key() string {
 }
 
 // Prober is a low-level mechanism that recognizes instances of concepts on
-// an observation. Probers with Needs run once per instance of the needed
-// concept, scoped to its region; others run once per observation.
+// an observation from raw pixels. Probers with Needs run once per instance
+// of the needed concept, scoped to its region; others run once per
+// observation. Probers read pixels only through Pixels, which counts every
+// read.
 type Prober interface {
 	ID() string
 	Kind() string
 	Desc() string
 	Needs() []string
-	Probe(ctx context.Context, obs *Observation, scope Scope) ([]*Evidence, error)
+	Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error)
 }
 
 // ProberRegistry holds the available probers by id.
@@ -147,45 +152,58 @@ func (r *ProberRegistry) List() []Prober {
 }
 
 // Observation is one captured frame plus every evidence probers produced
-// for it. Expensive pixel analysis is computed lazily and cached per frame.
+// for it. Probers never scan the whole frame: they sample through Pixels,
+// and the sparse profiles they compute are cached per frame.
 type Observation struct {
 	ID             int64
 	At             time.Time
 	Img            image.Image
 	W, H           int
 	Pix            []rgb
-	Small          []rgb // half resolution, for region analysis
-	SW, SH         int
 	CursorX        int
 	CursorY        int
 	HasCursor      bool
-	Windows        string // X11 window list JSON (may be empty)
+	Windows        string // X11 window list JSON (diagnostics only, never evidence)
 	CaptureLatency time.Duration
+	Hint           Rect         // area an expectation is looked for in (zero = whole screen)
+	DiffRef        *Observation // frame that diff probers compare against (defaults to prev)
 
-	prev      *Observation
-	mu        sync.Mutex
-	evidence  map[string][]*Evidence
-	runs      []ProberRun
-	ran       map[string]bool
-	seq       int
-	comps     []component
-	compsDone bool
-	thumb     []byte
+	prev        *Observation
+	mu          sync.Mutex
+	evidence    map[string][]*Evidence
+	runs        []ProberRun
+	ran         map[string]bool
+	seq         int
+	rng         *rand.Rand
+	profiles    map[string]*stripProfile
+	sentinel    []rgb
+	entropy     float64
+	entropyDone bool
+	reads       map[string]int
+	readTotal   int
+	thumb       []byte
 }
 
 // NewObservation wraps a captured frame.
 func NewObservation(id int64, img image.Image, prev *Observation) *Observation {
 	pix, w, h := toRGB(img)
-	small, sw, sh := downscale(pix, w, h, 2)
+	seed := id*7919 + int64(time.Now().UnixNano()%1_000_003)
 	return &Observation{
-		ID: id, At: time.Now(), Img: img, W: w, H: h, Pix: pix,
-		Small: small, SW: sw, SH: sh, prev: prev,
-		evidence: map[string][]*Evidence{}, ran: map[string]bool{},
+		ID: id, At: time.Now(), Img: img, W: w, H: h, Pix: pix, prev: prev,
+		evidence: map[string][]*Evidence{}, ran: map[string]bool{}, rng: rand.New(rand.NewSource(seed)),
+		profiles: map[string]*stripProfile{}, reads: map[string]int{},
 	}
 }
 
-// Prev returns the previous observation (for diff-based probers).
-func (o *Observation) Prev() *Observation { return o.prev }
+// Prev returns the frame that diff-based probers compare against: the
+// explicit reference when set (e.g. the frame before an action), else the
+// previous observation.
+func (o *Observation) Prev() *Observation {
+	if o.DiffRef != nil {
+		return o.DiffRef
+	}
+	return o.prev
+}
 
 // Add records evidence produced by a prober.
 func (o *Observation) Add(e *Evidence) *Evidence {
@@ -245,13 +263,16 @@ func (o *Observation) MarkRan(key string, run ProberRun) {
 	o.runs = append(o.runs, run)
 }
 
-// CompleteRun fills in the latency and hit count of the last recorded run.
-func (o *Observation) CompleteRun(latency time.Duration, hits int) {
+// CompleteRun fills in the latency, hit count and pixel count of the last run.
+func (o *Observation) CompleteRun(latency time.Duration, hits, pixels int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if n := len(o.runs); n > 0 {
 		o.runs[n-1].LatencyMs = float64(latency.Microseconds()) / 1000
 		o.runs[n-1].Hits = hits
+		o.runs[n-1].Pixels = pixels
+		o.reads[o.runs[n-1].ProberID] += pixels
+		o.readTotal += pixels
 	}
 }
 
@@ -262,18 +283,93 @@ func (o *Observation) Runs() []ProberRun {
 	return append([]ProberRun(nil), o.runs...)
 }
 
-// Components returns the color components of the half-resolution frame.
-func (o *Observation) Components() []component {
+// PixelsProbed returns the number of pixels read by probers so far.
+func (o *Observation) PixelsProbed() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.compsDone {
-		o.comps = components(o.Small, o.SW, o.SH, 20)
-		o.compsDone = true
-	}
-	return o.comps
+	return o.readTotal
 }
 
-// Thumbnail returns a cached JPEG of the frame scaled to maxW pixels wide.
+// ReadsByProber returns the pixel reads per prober.
+func (o *Observation) ReadsByProber() map[string]int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := map[string]int{}
+	for k, v := range o.reads {
+		out[k] = v
+	}
+	return out
+}
+
+func (o *Observation) profile(key string) *stripProfile {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.profiles[key]
+}
+
+func (o *Observation) setProfile(key string, sp *stripProfile) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.profiles[key] = sp
+}
+
+// Sentinel samples a fixed sparse grid of the frame (not counted as prober
+// reads); comparing the samples of two frames yields the entropy between them.
+func (o *Observation) Sentinel() []rgb {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.sentinel != nil {
+		return o.sentinel
+	}
+	const cols, rows = 16, 9
+	samples := make([]rgb, 0, cols*rows+112)
+	for gy := 0; gy < rows; gy++ {
+		for gx := 0; gx < cols; gx++ {
+			x := (2*gx + 1) * o.W / (2 * cols)
+			y := (2*gy + 1) * o.H / (2 * rows)
+			samples = append(samples, o.Pix[y*o.W+x])
+		}
+	}
+	rng := rand.New(rand.NewSource(int64(o.W)*1_000_003 + int64(o.H))) // same points for every frame of a size
+	for i := 0; i < 112; i++ {
+		x, y := rng.Intn(o.W), rng.Intn(o.H)
+		samples = append(samples, o.Pix[y*o.W+x])
+	}
+	o.sentinel = samples
+	return samples
+}
+
+// Entropy returns the fraction of sentinel samples that changed between this
+// frame and its reference frame (0 when there is none).
+func (o *Observation) Entropy() float64 {
+	o.mu.Lock()
+	if o.entropyDone {
+		v := o.entropy
+		o.mu.Unlock()
+		return v
+	}
+	o.entropyDone = true
+	o.mu.Unlock()
+	ref := o.Prev()
+	if ref == nil || ref.W != o.W || ref.H != o.H {
+		return 0
+	}
+	a, b := o.Sentinel(), ref.Sentinel()
+	changed := 0
+	for i := range a {
+		if dist(a[i], b[i]) > 40 {
+			changed++
+		}
+	}
+	o.mu.Lock()
+	o.entropy = float64(changed) / float64(len(a))
+	v := o.entropy
+	o.mu.Unlock()
+	return v
+}
+
+// Thumbnail returns a cached JPEG of the frame scaled to maxW pixels wide
+// (display only; this is not part of probing).
 func (o *Observation) Thumbnail(maxW int) ([]byte, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -311,18 +407,29 @@ func toImage(pix []rgb, w, h int) image.Image {
 
 // FrameInfo describes an observation frame for the UI.
 type FrameInfo struct {
-	ID         int64     `json:"id"`
-	At         time.Time `json:"at"`
-	Width      int       `json:"width"`
-	Height     int       `json:"height"`
-	LatencyMs  float64   `json:"latencyMs"`
-	Evidence   int       `json:"evidence"`
-	ProberRuns int       `json:"proberRuns"`
+	ID            int64          `json:"id"`
+	At            time.Time      `json:"at"`
+	Width         int            `json:"width"`
+	Height        int            `json:"height"`
+	LatencyMs     float64        `json:"latencyMs"`
+	Evidence      int            `json:"evidence"`
+	ProberRuns    int            `json:"proberRuns"`
+	PixelsProbed  int            `json:"pixelsProbed"`
+	PixelsTotal   int            `json:"pixelsTotal"`
+	ProbedShare   float64        `json:"probedShare"`
+	Entropy       float64        `json:"entropy"`
+	ReadsByProber map[string]int `json:"readsByProber"`
 }
 
 // Info returns the frame summary.
 func (o *Observation) Info() FrameInfo {
-	return FrameInfo{ID: o.ID, At: o.At, Width: o.W, Height: o.H, LatencyMs: float64(o.CaptureLatency.Microseconds()) / 1000, Evidence: o.EvidenceCount(), ProberRuns: len(o.runs)}
+	runs := o.Runs()
+	info := FrameInfo{ID: o.ID, At: o.At, Width: o.W, Height: o.H, LatencyMs: float64(o.CaptureLatency.Microseconds()) / 1000,
+		Evidence: o.EvidenceCount(), ProberRuns: len(runs), PixelsProbed: o.PixelsProbed(), PixelsTotal: o.W * o.H, ReadsByProber: o.ReadsByProber(), Entropy: round(o.Entropy(), 4)}
+	if info.PixelsTotal > 0 {
+		info.ProbedShare = round(float64(info.PixelsProbed)/float64(info.PixelsTotal), 5)
+	}
+	return info
 }
 
 // topEvidence returns up to n evidence items sorted by confidence (>= minConf).

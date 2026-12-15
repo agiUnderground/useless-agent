@@ -1,0 +1,456 @@
+package conceptspace
+
+import (
+	"math"
+	"math/rand"
+	"sort"
+)
+
+// Pixels is the instrumented pixel reader handed to probers. Every read is
+// counted per prober so the UI can show how much of the screen was actually
+// probed; probers never touch the frame buffer directly.
+type Pixels struct {
+	obs    *Observation
+	prober string
+	reads  int
+}
+
+// At returns the color at (x,y); reads outside the frame are black.
+func (p *Pixels) At(x, y int) rgb {
+	if x < 0 || y < 0 || x >= p.obs.W || y >= p.obs.H {
+		return rgb{}
+	}
+	p.reads++
+	return p.obs.Pix[y*p.obs.W+x]
+}
+
+// Reads returns the number of pixels read so far.
+func (p *Pixels) Reads() int { return p.reads }
+
+// Size returns the frame dimensions.
+func (p *Pixels) Size() (int, int) { return p.obs.W, p.obs.H }
+
+// RNG returns the observation's deterministic random source.
+func (p *Pixels) RNG() *rand.Rand { return p.obs.rng }
+
+// ColorShare is a dominant color and the share of samples near it.
+type ColorShare struct {
+	Color rgb
+	Share float64
+	N     int
+}
+
+// dominantOf clusters samples by tolerance and returns the most common color.
+func dominantOf(samples []rgb, tol int) ColorShare {
+	if len(samples) == 0 {
+		return ColorShare{}
+	}
+	best, bestN := samples[0], 0
+	for _, c := range samples {
+		n := 0
+		for _, o := range samples {
+			if similar(c, o, tol) {
+				n++
+			}
+		}
+		if n > bestN {
+			best, bestN = c, n
+		}
+	}
+	return ColorShare{Color: best, Share: float64(bestN) / float64(len(samples)), N: len(samples)}
+}
+
+// RowEstimate samples n evenly spaced pixels of a row.
+func (p *Pixels) RowEstimate(y, n, tol int) ColorShare {
+	n = max(1, min(n, p.obs.W))
+	samples := make([]rgb, 0, n)
+	for i := 0; i < n; i++ {
+		samples = append(samples, p.At((i*2+1)*p.obs.W/(n*2), y))
+	}
+	return dominantOf(samples, tol)
+}
+
+// LineEstimate samples n evenly spaced pixels of a column.
+func (p *Pixels) LineEstimate(x, n, tol int) ColorShare {
+	n = max(1, min(n, p.obs.H))
+	samples := make([]rgb, 0, n)
+	for i := 0; i < n; i++ {
+		samples = append(samples, p.At(x, (i*2+1)*p.obs.H/(n*2)))
+	}
+	return dominantOf(samples, tol)
+}
+
+// RowShare returns the fraction of n evenly spaced pixels of a row within tol of c.
+func (p *Pixels) RowShare(y int, n int, c rgb, tol int) float64 {
+	n = max(1, min(n, p.obs.W))
+	hits := 0
+	for i := 0; i < n; i++ {
+		if similar(p.At((i*2+1)*p.obs.W/(n*2), y), c, tol) {
+			hits++
+		}
+	}
+	return float64(hits) / float64(n)
+}
+
+// SimilarShare returns the fraction of n jittered pixels of r within tol of c.
+func (p *Pixels) SimilarShare(r Rect, n int, c rgb, tol int) float64 {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 || n <= 0 {
+		return 0
+	}
+	hits := 0
+	for i := 0; i < n; i++ {
+		if similar(p.At(r.X0+p.obs.rng.Intn(r.W()), r.Y0+p.obs.rng.Intn(r.H())), c, tol) {
+			hits++
+		}
+	}
+	return float64(hits) / float64(n)
+}
+
+// UniformRect scores a rectangle as one uniform color distinct from its
+// surroundings: inside/border similarity to the color and outside dissimilarity.
+func (p *Pixels) UniformRect(r Rect, c rgb, tol, n int) RectConfirm {
+	var out RectConfirm
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 {
+		return out
+	}
+	inner := Rect{r.X0 + r.W()/5, r.Y0 + r.H()/5, r.X1 - r.W()/5, r.Y1 - r.H()/5}
+	if inner.Area() > 0 {
+		out.Inside = p.SimilarShare(inner, n, c, tol)
+	}
+	hits, total := 0, 0
+	perEdge := max(2, n/4)
+	for i := 0; i < perEdge; i++ {
+		t := (float64(i) + 0.5) / float64(perEdge)
+		x := r.X0 + int(t*float64(r.W()))
+		y := r.Y0 + int(t*float64(r.H()))
+		for _, pt := range [][2]int{{r.X0 + 1, y}, {r.X1 - 2, y}, {x, r.Y0 + 1}, {x, r.Y1 - 2}} {
+			total++
+			if similar(p.At(pt[0], pt[1]), c, tol) {
+				hits++
+			}
+		}
+	}
+	out.Border = float64(hits) / float64(total)
+	// Outside ring sampled directly (rejecting points inside r): subtracting
+	// area shares would amplify sampling noise by the ring/rect area ratio.
+	pad := max(4, min(10, r.H()/4))
+	ring := r.Pad(pad).Clamp(p.obs.W, p.obs.H)
+	hits, total = 0, 0
+	for i := 0; i < n*6 && total < n; i++ {
+		x := ring.X0 + p.obs.rng.Intn(max(1, ring.W()))
+		y := ring.Y0 + p.obs.rng.Intn(max(1, ring.H()))
+		if r.ContainsPoint(x, y) {
+			continue
+		}
+		total++
+		if similar(p.At(x, y), c, tol) {
+			hits++
+		}
+	}
+	out.Outside = float64(hits) / float64(max(1, total))
+	return out
+}
+
+// RefineRect locates the exact edges of a uniform rectangle near a coarse
+// estimate by binary-searching each edge with short line probes: the "probe
+// more where it matters" step after a cheap grid pass.
+func (p *Pixels) RefineRect(r Rect, c rgb, tol, span int) Rect {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.W() < 8 || r.H() < 8 {
+		return r
+	}
+	// Vertical probes use the middle 60% of the height (and vice versa) so
+	// corners and small interior details do not disturb the edge search.
+	vShare := func(x int) float64 {
+		y0, y1 := r.Y0+r.H()/5, r.Y1-r.H()/5
+		hits, n := 0, 0
+		for i := 0; i < 8; i++ {
+			y := y0 + (2*i+1)*(y1-y0)/16
+			n++
+			if similar(p.At(x, y), c, tol) {
+				hits++
+			}
+		}
+		return float64(hits) / float64(n)
+	}
+	hShare := func(y int) float64 {
+		x0, x1 := r.X0+r.W()/5, r.X1-r.W()/5
+		hits, n := 0, 0
+		for i := 0; i < 8; i++ {
+			x := x0 + (2*i+1)*(x1-x0)/16
+			n++
+			if similar(p.At(x, y), c, tol) {
+				hits++
+			}
+		}
+		return float64(hits) / float64(n)
+	}
+	// Left edge: find the smallest x whose column is mostly the color.
+	lo, hi := max(0, r.X0-span), min(p.obs.W-1, r.X0+span)
+	if vShare(lo) < 0.7 && vShare(hi) >= 0.7 {
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if vShare(mid) >= 0.7 {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		r.X0 = hi
+	}
+	lo, hi = max(0, r.X1-1-span), min(p.obs.W-1, r.X1-1+span)
+	if vShare(lo) >= 0.7 && vShare(hi) < 0.7 {
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if vShare(mid) >= 0.7 {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		r.X1 = lo + 1
+	}
+	lo, hi = max(0, r.Y0-span), min(p.obs.H-1, r.Y0+span)
+	if hShare(lo) < 0.7 && hShare(hi) >= 0.7 {
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if hShare(mid) >= 0.7 {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		r.Y0 = hi
+	}
+	lo, hi = max(0, r.Y1-1-span), min(p.obs.H-1, r.Y1-1+span)
+	if hShare(lo) >= 0.7 && hShare(hi) < 0.7 {
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if hShare(mid) >= 0.7 {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		r.Y1 = lo + 1
+	}
+	if r.W() < 8 || r.H() < 8 {
+		return Rect{}
+	}
+	return r
+}
+
+// trimmedBounds returns the bounding box of hits with up to 10% outliers
+// dropped per side and the hit density inside it.
+func trimmedBounds(xs, ys []int, area int) (Rect, float64) {
+	if len(xs) == 0 {
+		return Rect{}, 0
+	}
+	sx := append([]int(nil), xs...)
+	sy := append([]int(nil), ys...)
+	sort.Ints(sx)
+	sort.Ints(sy)
+	// Drop a few outliers per side, but never more than a handful of samples
+	// (a dense regular grid must not lose whole rows/columns).
+	trim := 0
+	if len(sx) >= 50 {
+		trim = min(3, len(sx)/50)
+	}
+	if len(sx)-trim*2 < 2 {
+		trim = 0
+	}
+	b := Rect{X0: sx[trim], Y0: sy[trim], X1: sx[len(sx)-1-trim] + 1, Y1: sy[len(sy)-1-trim] + 1}
+	in := 0
+	for i := range xs {
+		if b.ContainsPoint(xs[i], ys[i]) {
+			in++
+		}
+	}
+	expected := float64(len(xs)) * float64(max(1, b.Area())) / float64(max(1, area))
+	return b, float64(in) / math.Max(1e-9, expected)
+}
+
+// RectEstimate samples n jittered pixels of a rectangle.
+func (p *Pixels) RectEstimate(r Rect, n, tol int) ColorShare {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 || n <= 0 {
+		return ColorShare{}
+	}
+	samples := make([]rgb, 0, n)
+	for i := 0; i < n; i++ {
+		samples = append(samples, p.At(r.X0+p.obs.rng.Intn(r.W()), r.Y0+p.obs.rng.Intn(r.H())))
+	}
+	return dominantOf(samples, tol)
+}
+
+// RegionEstimate is the result of sampling a region for foreground pixels.
+type RegionEstimate struct {
+	N        int
+	Hits     int
+	Fraction float64 // hits / N
+	Bounds   Rect    // trimmed bounding box of the hits
+	Density  float64 // hit concentration inside Bounds relative to uniform (1 = uniform)
+}
+
+// RegionEstimate samples n jittered pixels of r and counts the ones that
+// differ from ref by more than tol. The hits are summarized by a trimmed
+// bounding box (outliers dropped) and a density factor: a solid rectangle
+// occupying a fraction of the sampled area concentrates its hits there.
+func (p *Pixels) RegionEstimate(r Rect, n int, ref rgb, tol int) RegionEstimate {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	out := RegionEstimate{N: n}
+	if r.Area() == 0 || n <= 0 {
+		return out
+	}
+	xs := make([]int, 0, n)
+	ys := make([]int, 0, n)
+	for i := 0; i < n; i++ {
+		x, y := r.X0+p.obs.rng.Intn(r.W()), r.Y0+p.obs.rng.Intn(r.H())
+		if dist(p.At(x, y), ref) > tol {
+			out.Hits++
+			xs = append(xs, x)
+			ys = append(ys, y)
+		}
+	}
+	out.Fraction = float64(out.Hits) / float64(n)
+	if out.Hits == 0 {
+		return out
+	}
+	out.Bounds, out.Density = trimmedBounds(xs, ys, r.Area())
+	return out
+}
+
+// RectConfirm scores how rectangular a foreground region is: the share of
+// foreground pixels strictly inside, on the border lines, and just outside.
+type RectConfirm struct {
+	Inside  float64
+	Border  float64
+	Outside float64
+}
+
+// ConfirmRectangle probes inside, along the four edges and in a ring outside.
+func (p *Pixels) ConfirmRectangle(r Rect, ref rgb, tol, n int) RectConfirm {
+	var out RectConfirm
+	inner := r.Clamp(p.obs.W, p.obs.H)
+	if inner.Area() == 0 {
+		return out
+	}
+	// Inside (shrunk by 20%): expect foreground.
+	ix0 := inner.X0 + inner.W()/5
+	iy0 := inner.Y0 + inner.H()/5
+	ix1 := inner.X1 - inner.W()/5
+	iy1 := inner.Y1 - inner.H()/5
+	if ix1 > ix0 && iy1 > iy0 {
+		out.Inside = p.foregroundShare(Rect{ix0, iy0, ix1, iy1}, n, ref, tol)
+	}
+	// Border: points along the four edges, 1px inset.
+	hits, total := 0, 0
+	perEdge := max(2, n/4)
+	for i := 0; i < perEdge; i++ {
+		t := (float64(i) + 0.5) / float64(perEdge)
+		x := inner.X0 + int(t*float64(inner.W()))
+		y := inner.Y0 + int(t*float64(inner.H()))
+		for _, pt := range [][2]int{{x, inner.Y0 + 1}, {x, inner.Y1 - 2}, {inner.X0 + 1, y}, {inner.X1 - 2, y}} {
+			total++
+			if dist(p.At(pt[0], pt[1]), ref) > tol {
+				hits++
+			}
+		}
+	}
+	out.Border = float64(hits) / float64(total)
+	// Outside ring: expect background.
+	ring := inner.Pad(max(4, min(10, inner.H()/4))).Clamp(p.obs.W, p.obs.H)
+	hits, total = 0, 0
+	for i := 0; i < n*2 && total < n; i++ {
+		x := ring.X0 + p.obs.rng.Intn(max(1, ring.W()))
+		y := ring.Y0 + p.obs.rng.Intn(max(1, ring.H()))
+		if inner.ContainsPoint(x, y) {
+			continue
+		}
+		total++
+		if dist(p.At(x, y), ref) > tol {
+			hits++
+		}
+	}
+	out.Outside = float64(hits) / float64(max(1, total))
+	return out
+}
+
+func (p *Pixels) foregroundShare(r Rect, n int, ref rgb, tol int) float64 {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 || n <= 0 {
+		return 0
+	}
+	hits := 0
+	for i := 0; i < n; i++ {
+		if dist(p.At(r.X0+p.obs.rng.Intn(r.W()), r.Y0+p.obs.rng.Intn(r.H())), ref) > tol {
+			hits++
+		}
+	}
+	return float64(hits) / float64(n)
+}
+
+// SeqTest is a sequential probability ratio test over Bernoulli samples. It
+// decides how much confirmation a hypothesis needs: sampling stops as soon as
+// the log-likelihood ratio favors H1 (hit rate P1) or H0 (hit rate P0) by the
+// configured odds.
+type SeqTest struct {
+	P0, P1  float64
+	Upper   float64 // LLR needed to confirm
+	Lower   float64 // LLR needed to refute (negative)
+	LLR     float64
+	N, Hits int
+}
+
+// NewSeqTest creates a test with symmetric thresholds at the given log-odds.
+func NewSeqTest(p0, p1, logOdds float64) *SeqTest {
+	return &SeqTest{P0: clamp(p0, 0.001, 0.99), P1: clamp(p1, 0.001, 0.999), Upper: logOdds, Lower: -logOdds}
+}
+
+// Add records a sample.
+func (t *SeqTest) Add(hit bool) {
+	t.N++
+	if hit {
+		t.Hits++
+		t.LLR += math.Log(t.P1 / t.P0)
+		return
+	}
+	t.LLR += math.Log((1 - t.P1) / (1 - t.P0))
+}
+
+// AddBatch records n samples of which h hit.
+func (t *SeqTest) AddBatch(h, n int) {
+	for i := 0; i < n; i++ {
+		t.Add(i < h)
+	}
+}
+
+// Status returns "confirmed", "refuted" or "continue".
+func (t *SeqTest) Status() string {
+	switch {
+	case t.LLR >= t.Upper:
+		return "confirmed"
+	case t.LLR <= t.Lower:
+		return "refuted"
+	}
+	return "continue"
+}
+
+// Confidence maps the LLR to a probability with a neutral prior.
+func (t *SeqTest) Confidence() float64 { return sigmoid(t.LLR) }
+
+// TestView is the UI form of a sequential test.
+type TestView struct {
+	Status string  `json:"status"`
+	N      int     `json:"n"`
+	Hits   int     `json:"hits"`
+	LLR    float64 `json:"llr"`
+	P      float64 `json:"p"`
+}
+
+// View returns the UI form.
+func (t *SeqTest) View() TestView {
+	return TestView{Status: t.Status(), N: t.N, Hits: t.Hits, LLR: round(t.LLR, 2), P: round(t.Confidence(), 3)}
+}

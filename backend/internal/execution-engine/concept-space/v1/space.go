@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"useless-agent/internal/config"
-	"useless-agent/internal/ocr"
 )
 
 // Config holds the engine's tunables.
@@ -20,12 +19,12 @@ type Config struct {
 	MaxAnchors        int     // candidates evaluated per concept
 	FrameRing         int     // observations kept for the UI and diff probers
 	EnvLearnRate      float64 // EMA rate of environment statistics (0..1)
-	OCR               func(image.Image) []ocr.TesseractBoundingBox
+	EntropySpike      float64 // sentinel change fraction that triggers revalidation
 }
 
 // DefaultConfig returns the default tunables.
 func DefaultConfig() Config {
-	return Config{IdentifyThreshold: 0.65, HardThreshold: 0.5, MaxAnchors: 8, FrameRing: 3, EnvLearnRate: 0.2, OCR: ocr.OCR}
+	return Config{IdentifyThreshold: 0.65, HardThreshold: 0.5, MaxAnchors: 8, FrameRing: 3, EnvLearnRate: 0.2, EntropySpike: 0.02}
 }
 
 // Space is the living concept space: the graph, its probers, everything
@@ -38,15 +37,17 @@ type Space struct {
 	registry *ProberRegistry
 	config   Config
 
-	learned   map[string]Learned
-	envStats  map[string]float64
-	scores    map[string]ProberScore
-	runtime   map[string]*ProberScore
-	dirty     map[string]bool
-	statDirty map[string]bool
+	learned    map[string]Learned
+	envStats   map[string]float64
+	scores     map[string]ProberScore
+	runtime    map[string]*ProberScore
+	dirty      map[string]bool
+	statDirty  map[string]bool
+	prototypes map[string][]Prototype
 
 	frames   []*Observation
 	frameSeq int64
+	sentinel *Sentinel
 
 	current  *Episode
 	episodes []EpisodeRecord
@@ -116,21 +117,22 @@ func NewSpace(store Store, env string, cfg Config) (*Space, error) {
 	if cfg.EnvLearnRate <= 0 {
 		cfg.EnvLearnRate = 0.2
 	}
-	if cfg.OCR == nil {
-		cfg.OCR = ocr.OCR
+	if cfg.EntropySpike <= 0 {
+		cfg.EntropySpike = 0.02
 	}
 	s := &Space{
-		graph:     SeedGraph(),
-		store:     store,
-		env:       env,
-		registry:  NewProberRegistry(),
-		config:    cfg,
-		learned:   map[string]Learned{},
-		envStats:  map[string]float64{},
-		scores:    map[string]ProberScore{},
-		runtime:   map[string]*ProberScore{},
-		dirty:     map[string]bool{},
-		statDirty: map[string]bool{},
+		graph:      SeedGraph(),
+		store:      store,
+		env:        env,
+		registry:   NewProberRegistry(),
+		config:     cfg,
+		learned:    map[string]Learned{},
+		envStats:   map[string]float64{},
+		scores:     map[string]ProberScore{},
+		runtime:    map[string]*ProberScore{},
+		dirty:      map[string]bool{},
+		statDirty:  map[string]bool{},
+		prototypes: map[string][]Prototype{},
 	}
 	registerProbers(s)
 	if err := store.SaveCatalog(s.graph); err != nil {
@@ -147,12 +149,16 @@ func NewSpace(store Store, env string, cfg Config) (*Space, error) {
 	return s, nil
 }
 
-// loadEnv loads learned weights, statistics and scores for the environment.
+// loadEnv loads learned weights, statistics, scores and prototypes for the environment.
 func (s *Space) loadEnv() error {
 	if s.env == "" {
 		return nil
 	}
 	learned, err := s.store.LoadLearned(s.env)
+	if err != nil {
+		return err
+	}
+	prototypes, err := s.store.LoadPrototypes(s.env)
 	if err != nil {
 		return err
 	}
@@ -168,6 +174,10 @@ func (s *Space) loadEnv() error {
 	defer s.mu.Unlock()
 	s.learned = learned
 	s.envStats = stats
+	s.prototypes = map[string][]Prototype{}
+	for _, pt := range prototypes {
+		s.prototypes[pt.ConceptID] = append(s.prototypes[pt.ConceptID], pt)
+	}
 	for _, sc := range scores {
 		if sc.Source != "runtime" {
 			s.scores[scoreKey(sc.ProberID, sc.ConceptID, sc.Source)] = sc
@@ -186,6 +196,7 @@ func (s *Space) SetEnv(env string) error {
 	s.env = env
 	s.learned = map[string]Learned{}
 	s.envStats = map[string]float64{}
+	s.prototypes = map[string][]Prototype{}
 	s.mu.Unlock()
 	return s.loadEnv()
 }
@@ -209,6 +220,10 @@ func (s *Space) Config() Config { return s.config }
 // Close flushes and closes the store.
 func (s *Space) Close() error {
 	_ = s.Flush()
+	if sent := s.sentinel; sent != nil {
+		sent.stop()
+		s.sentinel = nil
+	}
 	if s.store != nil {
 		return s.store.Close()
 	}
@@ -311,10 +326,13 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 	return nil
 }
 
-// runProber executes one prober and records its evidence, latency and hits.
+// runProber executes one prober with an instrumented pixel reader and
+// records its evidence, latency, hits and pixel reads.
 func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope Scope) error {
+	scope.Space = s
+	px := &Pixels{obs: obs, prober: p.ID()}
 	start := time.Now()
-	evs, err := p.Probe(ctx, obs, scope)
+	evs, err := p.Probe(ctx, obs, px, scope)
 	latency := time.Since(start)
 	for _, e := range evs {
 		if e.Conf <= 0 {
@@ -326,7 +344,7 @@ func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope
 	if err != nil {
 		logf("prober %s failed: %v", p.ID(), err)
 	}
-	obs.CompleteRun(latency, len(evs))
+	obs.CompleteRun(latency, len(evs), px.Reads())
 	s.recordRun(p.ID(), scope.ConceptID, latency, len(evs))
 	return nil
 }

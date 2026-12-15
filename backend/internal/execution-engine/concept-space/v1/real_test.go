@@ -3,23 +3,8 @@ package conceptspace
 import (
 	"context"
 	"image"
-	"os"
-	"strings"
 	"testing"
 )
-
-// tessdataAvailable reports whether Tesseract can run on this machine.
-func tessdataAvailable() bool {
-	if os.Getenv("TESSDATA_PREFIX") != "" {
-		return true
-	}
-	for _, p := range []string{"/usr/share/tesseract-ocr/5/tessdata/eng.traineddata", "/usr/share/tessdata/eng.traineddata", "/usr/share/tesseract-ocr/4.00/tessdata/eng.traineddata"} {
-		if _, err := os.Stat(p); err == nil {
-			return true
-		}
-	}
-	return false
-}
 
 // TestRealXFCEProbers runs the pixel probers against a real screenshot of the
 // Xfce desktop (regression sample for the scoring harness).
@@ -47,11 +32,8 @@ func TestRealXFCEProbers(t *testing.T) {
 }
 
 // TestRealXFCEApplicationsButton recognizes the applications button on the
-// real screenshot end to end (needs Tesseract language data).
+// real screenshot end to end from pixels only.
 func TestRealXFCEApplicationsButton(t *testing.T) {
-	if !tessdataAvailable() {
-		t.Skip("tesseract language data not available")
-	}
 	s, err := Open(":memory:", "1920x1080")
 	if err != nil {
 		t.Fatal(err)
@@ -82,16 +64,17 @@ func TestRealXFCEApplicationsButton(t *testing.T) {
 	if best.Rect.X0 > 20 || best.Rect.Y0 > 5 || best.Rect.X1 > 130 || best.Rect.Y1 > 30 {
 		t.Fatalf("identified at wrong place: %+v", best.Rect)
 	}
-	var labelText string
+	var glyphs float64
 	for _, c := range best.Chain {
 		if c.ConceptID == CLabel && len(c.Evidence) > 0 {
-			labelText = c.Evidence[0].DetailString("text")
+			glyphs = c.Evidence[0].DetailFloat("glyphs")
 		}
 	}
-	if !strings.Contains(strings.ToLower(labelText), "applic") {
-		t.Fatalf("label evidence = %q", labelText)
+	if glyphs < 5 {
+		t.Fatalf("text-run evidence glyphs = %v", glyphs)
 	}
+	t.Logf("recognition probed %d pixels (%.3f%% of the frame)", obs.PixelsProbed(), 100*float64(obs.PixelsProbed())/float64(obs.W*obs.H))
 	for _, e := range obs.Evidence(CLabel) {
-		t.Logf("ocr: %q conf=%.2f rect=%+v ocr=%v", e.DetailString("text"), e.Conf, e.Rect, e.Details["ocrConf"])
+		t.Logf("text: %+v conf=%.2f rect=%+v", e.Details, e.Conf, e.Rect)
 	}
 }

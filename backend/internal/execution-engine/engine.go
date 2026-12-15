@@ -65,6 +65,13 @@ type Engine interface {
 	Run(ctx context.Context, task *Task, deps *Dependencies) error
 }
 
+// OptionalLLM is implemented by engines that can run without any LLM
+// credentials (they resolve requests locally and use a model only as an
+// optional fallback). The host skips its credential check for them.
+type OptionalLLM interface {
+	LLMOptional() bool
+}
+
 // Reporter is the enforced reporting contract. Engines report task state and
 // statistics through it; they never touch the task manager or websocket layer
 // directly.

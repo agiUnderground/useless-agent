@@ -3,8 +3,6 @@ package conceptspace
 import (
 	"image"
 	"image/color"
-
-	"useless-agent/internal/ocr"
 )
 
 // synthScreen builds a simplified XFCE-like screen: black desktop, a light
@@ -74,13 +72,4 @@ func (s *synthScreen) withMenu() *synthScreen {
 		fill(s.img, Rect{44, 124 + i*40, 220, 130 + i*40}, textDark)
 	}
 	return s
-}
-
-// ocrStub returns fixed labels for the synthetic screen: the applications
-// label where the text blocks are, and "root" at the right end.
-func ocrStub(image.Image) []ocr.TesseractBoundingBox {
-	return []ocr.TesseractBoundingBox{
-		{Text: "Applications", Confidence: 92, BoundingBox: ocr.Box{XMin: 17, YMin: 8, XMax: 101, YMax: 20}},
-		{Text: "root", Confidence: 80, BoundingBox: ocr.Box{XMin: 1870, YMin: 8, XMax: 1920, YMax: 20}},
-	}
 }

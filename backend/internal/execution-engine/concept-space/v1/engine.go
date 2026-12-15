@@ -24,6 +24,9 @@ type Engine struct{}
 // New returns the Concept space engine.
 func New() executionengine.Engine { return Engine{} }
 
+// LLMOptional marks the engine as able to run without any LLM credentials.
+func (Engine) LLMOptional() bool { return true }
+
 // Info returns the engine identity.
 func (Engine) Info() executionengine.Info {
 	return executionengine.Info{Name: EngineName, Version: EngineVersion, Description: EngineDescription}
@@ -137,10 +140,11 @@ type RunnerDeps struct {
 	Model    string
 	Thinking string
 
-	Capture  func(ctx context.Context) (image.Image, error)
-	Cursor   func() (image.Point, bool)
-	Windows  func(ctx context.Context) (string, error)
-	Actuator Actuator
+	Capture    func(ctx context.Context) (image.Image, error)
+	Cursor     func() (image.Point, bool)
+	Windows    func(ctx context.Context) (string, error)
+	Actuator   Actuator
+	NoSentinel bool // do not start background entropy probing (tests)
 
 	PollBase          time.Duration        // first poll interval while verifying
 	PollMax           time.Duration        // largest poll interval
@@ -158,7 +162,8 @@ type Runner struct {
 	ep         *Episode
 	seq        int
 	lastEmit   time.Time
-	failed     []Rect // instances that already failed (skipped by later attempts)
+	failed     []Rect       // instances that already failed (skipped by later attempts)
+	recogRef   *Observation // frame the recognition of the current attempt used
 	bestChain  []*ChainItem
 	bestPost   float64
 	bestReason string
@@ -201,6 +206,9 @@ func (r *Runner) Episode() *Episode { return r.ep }
 // Run executes the whole episode and reports a terminal task status.
 func (r *Runner) Run(ctx context.Context) error {
 	ep := r.ep
+	if r.deps.Capture != nil && !r.deps.NoSentinel {
+		r.s.StartSentinel(r.deps.Capture, DefaultSentinelConfig())
+	}
 	r.setPhase(PhaseResolve)
 	r.subtask(1, fmt.Sprintf("Resolve request → target concept"), true, nil)
 	res := r.resolve(ctx)
@@ -233,14 +241,26 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.setPhase(PhaseLearn)
 		r.subtask(5, "Learn from the outcome", true, nil)
 		r.learn(inst, att)
-		if r.s.LatestFrame() != nil {
-			r.s.ObserveEnv(r.s.LatestFrame())
+		if r.recogRef != nil {
+			r.s.ObserveEnv(r.recogRef) // environment statistics come from the recognized frame
 		}
 		if err := r.s.Flush(); err != nil {
 			logf("flush failed: %v", err)
 		}
 		r.subtask(5, fmt.Sprintf("Learned from %s outcome", att.Outcome), false, nil)
 		if ok {
+			// Success teaches the pixel pattern of the confirmed instance.
+			if f := r.s.LatestFrame(); f != nil && r.recogRef != nil {
+				px := &Pixels{obs: r.recogRef, prober: "pixel.prototype"}
+				if cr, ok := rectFromDetails(inst.Anchor.Details); ok {
+					if err := r.s.CapturePrototype(res.ConceptID, px, cr); err != nil {
+						logf("prototype capture: %v", err)
+					} else {
+						r.event("learn", res.ConceptID, "pixel.prototype", "pixel pattern captured as a prototype")
+					}
+				}
+				_ = f
+			}
 			r.finish(executionengine.StatusCompleted, fmt.Sprintf("%s: %s %s, %s appeared after %s", ep.Request, res.ActionName, res.ConceptName, r.expectedName(), r.actualDur()))
 			return nil
 		}
@@ -307,14 +327,26 @@ func (r *Runner) observe(ctx context.Context, full bool) *Observation {
 		return nil
 	}
 	t0 := time.Now()
-	img, err := r.deps.Capture(ctx)
-	if err != nil {
-		logf("capture failed: %v", err)
-		return nil
+	var img image.Image
+	var err error
+	if !full {
+		if f := r.s.SentinelFrame(); f != nil && time.Since(f.At) < 2*time.Second {
+			img = f.Img // the sentinel already captured the screen moments ago
+		}
+	}
+	if img == nil {
+		if r.deps.Capture == nil {
+			return nil
+		}
+		img, err = r.deps.Capture(ctx)
+		if err != nil {
+			logf("capture failed: %v", err)
+			return nil
+		}
 	}
 	latency := time.Since(t0)
 	windows := ""
-	if full && r.deps.Windows != nil {
+	if r.deps.Windows != nil {
 		if w, err := r.deps.Windows(ctx); err == nil {
 			windows = w
 		} else {
@@ -327,21 +359,39 @@ func (r *Runner) observe(ctx context.Context, full bool) *Observation {
 		cur, hasCursor = r.deps.Cursor()
 	}
 	obs := r.s.NewObservation(img, windows, cur, hasCursor, latency)
+	if !full && r.recogRef != nil {
+		obs.DiffRef = r.recogRef // verify against the frame before the action
+	}
 	if env := fmt.Sprintf("%dx%d", obs.W, obs.H); r.s.Env() != env {
 		if err := r.s.SetEnv(env); err != nil {
 			logf("set env failed: %v", err)
 		}
 	}
-	r.ep.Frame = infoOf(obs)
 	if full {
 		r.evaluateSalient(obs)
 	}
-	r.event("observe", "", "", fmt.Sprintf("frame %d captured in %s", obs.ID, latency.Round(time.Millisecond)))
+	r.ep.Frame = infoOf(obs)
+	r.event("observe", "", "", fmt.Sprintf("frame %d: %s, entropy %.3f, %d px probed (%.2f%%)", obs.ID, latency.Round(time.Millisecond), obs.Entropy(), obs.PixelsProbed(), 100*float64(obs.PixelsProbed())/float64(max(1, obs.W*obs.H))))
+	r.emit(false)
 	return obs
 }
 
-// evaluateSalient evaluates every salient concept on the observation.
+// evaluateSalient evaluates every salient concept on the observation — unless
+// the screen did not change since the last full observation: identified
+// concepts persist through time and are only revalidated when the sentinel
+// reports an entropy spike (something actually changed).
 func (r *Runner) evaluateSalient(obs *Observation) {
+	entropy := obs.Entropy()
+	spike := entropy >= r.s.config.EntropySpike
+	if !spike && len(r.ep.OnScreen) > 0 {
+		for _, inst := range append(append([]*Instance{}, r.ep.OnScreen...), r.ep.Instances...) {
+			inst.LastSeen = obs.At
+			inst.Confirmations++
+			inst.Posterior = round(inst.Posterior*math.Pow(0.995, float64(obs.At.Sub(inst.FirstSeen))/float64(time.Second)), 3)
+		}
+		r.event("persist", "", "", fmt.Sprintf("entropy %.3f below spike %.3f: %d active concepts kept", entropy, r.s.config.EntropySpike, len(r.ep.OnScreen)))
+		return
+	}
 	var onScreen []*Instance
 	for _, c := range r.s.graph.Concepts() {
 		if !c.Salient || c.Hidden || len(r.s.graph.AnchorConcepts(c.ID)) == 0 {
@@ -357,7 +407,22 @@ func (r *Runner) evaluateSalient(obs *Observation) {
 	if len(onScreen) > 16 {
 		onScreen = onScreen[:16]
 	}
+	// Instances seen before keep their identity and history.
+	for _, inst := range onScreen {
+		inst.FirstSeen = obs.At
+		inst.LastSeen = obs.At
+		inst.Confirmations = 1
+		for _, prev := range r.ep.OnScreen {
+			if prev.ConceptID == inst.ConceptID && prev.Rect.IoU(inst.Rect) >= 0.7 {
+				inst.FirstSeen = prev.FirstSeen
+				inst.Confirmations = prev.Confirmations + 1
+			}
+		}
+	}
 	r.ep.OnScreen = onScreen
+	if spike {
+		r.event("spike", "", "", fmt.Sprintf("entropy %.3f ≥ %.3f: concepts revalidated", entropy, r.s.config.EntropySpike))
+	}
 	if r.ep.Target != nil {
 		r.evaluateTarget(obs, r.ep.Target.ConceptID)
 	}
@@ -397,6 +462,7 @@ func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
 		}
 		for _, inst := range r.ep.Instances {
 			if inst.Identified && !r.wasFailed(inst.Rect) {
+				r.recogRef = obs
 				return inst
 			}
 		}
@@ -471,7 +537,13 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, inst *Instan
 	met := r.verify(ctx, exps, inst, actStart)
 	if met {
 		att.Outcome = "met"
-		r.subtask(4, "Expected outcome observed", false, nil)
+		for _, e := range exps {
+			if e.Status == "met" {
+				att.LatencyMs = e.ActualMs
+				break
+			}
+		}
+		r.subtask(4, fmt.Sprintf("Expected %s observed after %dms (%d probes)", strings.Join(names, ", "), att.LatencyMs, r.lastProbeCount()), false, nil)
 	} else {
 		att.Outcome = "missed"
 		var notes []string
@@ -522,7 +594,11 @@ func (r *Runner) expectations(res *Resolution, inst *Instance) []*ExpectationSta
 	return out
 }
 
-// verify polls the screen until every expectation is met or its window ends.
+// verify watches the screen until every expectation is met or its time
+// window ends. It does not re-probe the whole screen: the sentinel keeps
+// sampling in the background, each poll looks only where the expected
+// concept is supposed to appear, and a sequential test inside the prober
+// decides how much confirmation is enough.
 func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Instance, actStart time.Time) bool {
 	poll := r.deps.PollBase
 	for {
@@ -552,6 +628,15 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 			}
 			continue
 		}
+		// Where to look: the area around the acted instance where the
+		// expectation is supposed to show up (below a button for a menu).
+		var hint Rect
+		for _, e := range pending {
+			if h := expectedArea(e.Relation, inst.Rect, obsRectSize(r)); !h.Empty() {
+				hint = h
+				break
+			}
+		}
 		sleep := min(poll, deadline-elapsed)
 		if !sleepCtx(ctx, sleep) {
 			for _, e := range pending {
@@ -564,6 +649,7 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 		if obs == nil {
 			return false
 		}
+		obs.Hint = hint
 		ev := r.s.NewEvaluator(obs)
 		for _, e := range pending {
 			if e.ConceptID == "change" {
@@ -586,6 +672,14 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 				e.ActualMs = time.Since(actStart).Milliseconds()
 				e.Posterior = round(cand.Posterior, 3)
 				e.Rect = cand.Rect
+				for _, item := range cand.Chain {
+					for _, evd := range item.Evidence {
+						if tv, ok := evd.Details["test"].(TestView); ok {
+							tvCopy := tv
+							e.Test = &tvCopy
+						}
+					}
+				}
 				r.ep.Chain = append(r.ep.Chain, cand.Chain...)
 				r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
 				break
@@ -595,19 +689,42 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 	}
 }
 
-// frameChanged reports whether anything notable changed between the last two frames.
+// expectedArea returns the screen area where a concept expected in the given
+// spatial relation to a rect is looked for.
+func expectedArea(relation string, ref Rect, screen Rect) Rect {
+	switch relation {
+	case "rel.below":
+		return Rect{X0: ref.X0 - 400, Y0: ref.Y1 - 4, X1: ref.X1 + 700, Y1: ref.Y1 + 700}.Clamp(screen.X1, screen.Y1)
+	case "rel.above":
+		return Rect{X0: ref.X0 - 400, Y0: ref.Y0 - 700, X1: ref.X1 + 700, Y1: ref.Y0 + 4}.Clamp(screen.X1, screen.Y1)
+	case "rel.near":
+		return ref.Pad(250).Clamp(screen.X1, screen.Y1)
+	}
+	return Rect{}
+}
+
+func obsRectSize(r *Runner) Rect {
+	if f := r.s.LatestFrame(); f != nil {
+		return Rect{X0: 0, Y0: 0, X1: f.W, Y1: f.H}
+	}
+	return Rect{X0: 0, Y0: 0, X1: 1920, Y1: 1080}
+}
+
+// frameChanged reports whether anything notable changed between the frame
+// and its reference, from a sparse sample.
 func frameChanged(obs *Observation) bool {
-	prev := obs.Prev()
-	if prev == nil || len(prev.Small) != len(obs.Small) {
+	ref := obs.Prev()
+	if ref == nil || ref.W != obs.W || ref.H != obs.H {
 		return false
 	}
-	n := 0
-	for i := range obs.Small {
-		if dist(obs.Small[i], prev.Small[i]) > 40 {
-			n++
+	a, b := obs.Sentinel(), ref.Sentinel()
+	changed := 0
+	for i := range a {
+		if dist(a[i], b[i]) > 40 {
+			changed++
 		}
 	}
-	return n >= 50
+	return changed >= 6
 }
 
 func pendingExpectations(exps []*ExpectationState) []*ExpectationState {
@@ -641,21 +758,31 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// learn reinforces or weakens every piece of evidence that supported the
-// instance, depending on whether the expected outcome followed.
+// learn reinforces or weakens the evidence that supported the instance,
+// depending on whether the expected outcome followed. Only desktop-specific
+// links learn from outcomes: generic structure (a button is a rectangle, the
+// desktop environment exists) says nothing about why an attempt failed.
 func (r *Runner) learn(inst *Instance, att Attempt) {
 	hit := att.Outcome == "met"
-	r.event("learn", inst.ConceptID, "", fmt.Sprintf("outcome %s → %d evidence items %s", att.Outcome, len(inst.Chain), map[bool]string{true: "reinforced", false: "weakened"}[hit]))
+	learned := 0
 	for _, item := range inst.Chain {
 		for _, ev := range item.Evidence {
 			r.s.RecordOutcome(ev.ProberID, ev.ConceptID, hit)
-			if item.Status == StatusSatisfied && !strings.HasPrefix(item.EdgeID, "anchor:") {
-				if e, ok := r.s.graph.EdgeByID(item.EdgeID); ok {
-					r.s.Learn(e, ev.ProberID, hit)
-				}
+			if item.Status != StatusSatisfied || strings.HasPrefix(item.EdgeID, "anchor:") {
+				continue
 			}
+			e, ok := r.s.graph.EdgeByID(item.EdgeID)
+			if !ok {
+				continue
+			}
+			if to, ok := r.s.graph.Get(e.To); !ok || to.Assumed > 0 || to.Kind != KindDesktop {
+				continue
+			}
+			r.s.Learn(e, ev.ProberID, hit)
+			learned++
 		}
 	}
+	r.event("learn", inst.ConceptID, "", fmt.Sprintf("outcome %s → %d evidence links %s", att.Outcome, learned, map[bool]string{true: "reinforced", false: "weakened"}[hit]))
 }
 
 // ---- reporting helpers ------------------------------------------------------
@@ -708,6 +835,14 @@ func (r *Runner) emit(force bool) {
 	}
 	r.lastEmit = time.Now()
 	r.deps.Emit(r.s.Snapshot(r.ep))
+}
+
+// lastProbeCount returns the pixels probed to confirm the last expectation.
+func (r *Runner) lastProbeCount() int {
+	if f := r.s.LatestFrame(); f != nil {
+		return f.PixelsProbed()
+	}
+	return 0
 }
 
 func (r *Runner) expectedName() string {

@@ -36,19 +36,22 @@ type ChainItem struct {
 
 // Instance is one candidate occurrence of a concept on screen.
 type Instance struct {
-	ID           string       `json:"id"`
-	ConceptID    string       `json:"concept"`
-	ConceptName  string       `json:"conceptName"`
-	Rect         Rect         `json:"rect"`
-	Anchor       *Evidence    `json:"anchor"`
-	Prior        float64      `json:"prior"`
-	LogOdds      float64      `json:"logOdds"`
-	Posterior    float64      `json:"posterior"`
-	Identified   bool         `json:"identified"`
-	Rejected     bool         `json:"rejected"`
-	RejectReason string       `json:"rejectReason,omitempty"`
-	Chain        []*ChainItem `json:"chain"`
-	EvaluatedAt  time.Time    `json:"evaluatedAt"`
+	ID            string       `json:"id"`
+	ConceptID     string       `json:"concept"`
+	ConceptName   string       `json:"conceptName"`
+	Rect          Rect         `json:"rect"`
+	Anchor        *Evidence    `json:"anchor"`
+	Prior         float64      `json:"prior"`
+	LogOdds       float64      `json:"logOdds"`
+	Posterior     float64      `json:"posterior"`
+	Identified    bool         `json:"identified"`
+	Rejected      bool         `json:"rejected"`
+	RejectReason  string       `json:"rejectReason,omitempty"`
+	Chain         []*ChainItem `json:"chain"`
+	EvaluatedAt   time.Time    `json:"evaluatedAt"`
+	FirstSeen     time.Time    `json:"firstSeen"` // when the concept started existing on screen
+	LastSeen      time.Time    `json:"lastSeen"`  // last time it was confirmed
+	Confirmations int          `json:"confirmations"`
 }
 
 // Evaluator runs the requirement chain of concepts against one observation.
@@ -84,6 +87,7 @@ func (ev *Evaluator) Evaluate(ctx context.Context, conceptID string, maxAnchors 
 		anchors = append(anchors, ev.obs.Evidence(aid)...)
 	}
 	anchors = topEvidence(anchors, maxAnchors, 0.2)
+	anchors = dedupeAnchors(anchors)
 
 	reqs := g.Requirements(conceptID)
 	prior := ev.s.Prior(c)
@@ -108,6 +112,26 @@ func (ev *Evaluator) Evaluate(ctx context.Context, conceptID string, maxAnchors 
 		}
 		return out[i].Posterior > out[j].Posterior
 	})
+	return out
+}
+
+// dedupeAnchors keeps one anchor per region (the most confident), so a
+// candidate proposed by several probers (structure and a learned prototype)
+// is evaluated once.
+func dedupeAnchors(anchors []*Evidence) []*Evidence {
+	var out []*Evidence
+	for _, a := range anchors {
+		dup := false
+		for _, b := range out {
+			if a.Rect.IoU(b.Rect) >= 0.8 {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, a)
+		}
+	}
 	return out
 }
 
@@ -316,16 +340,19 @@ func spatialConf(relation string, a, ref Rect) float64 {
 	case "rel.right-end":
 		return clamp01(1 - float64(ref.X1-cx)/(0.15*float64(ref.W())))
 	case "rel.above":
-		gap := ref.Y0 - a.Y1
-		if gap < -4 {
+		if cy >= ref.Y0 || a.X1 <= ref.X0 || a.X0 >= ref.X1 {
 			return 0.02
 		}
+		gap := max(0, ref.Y0-a.Y1)
 		return clamp01(1 - float64(gap)/200)
 	case "rel.below":
-		gap := a.Y0 - ref.Y1
-		if gap < -4 {
+		// Lower than the reference and overlapping it horizontally (a menu
+		// opened from a button). A diff region may include the button itself,
+		// so the center decides.
+		if cy <= ref.Y1 || a.X1 <= ref.X0 || a.X0 >= ref.X1 {
 			return 0.02
 		}
+		gap := max(0, a.Y0-ref.Y1)
 		return clamp01(1 - float64(gap)/200)
 	case "rel.near":
 		return clamp01(1 - rectDistance(a, ref)/150)

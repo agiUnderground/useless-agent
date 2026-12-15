@@ -57,19 +57,22 @@ type Attempt struct {
 	Outcome    string       `json:"outcome"` // met | missed | error
 	Note       string       `json:"note,omitempty"`
 	Chain      []*ChainItem `json:"chain,omitempty"`
+	LatencyMs  int64        `json:"latencyMs"` // action to verification
 }
 
 // ExpectationState tracks one expected consequence of an action over time.
 type ExpectationState struct {
-	ConceptID   string  `json:"conceptId"`
-	ConceptName string  `json:"conceptName"`
-	Relation    string  `json:"relation,omitempty"`
-	MinMs       int64   `json:"minMs"`
-	MaxMs       int64   `json:"maxMs"`
-	Status      string  `json:"status"` // pending | waiting | met | missed
-	ActualMs    int64   `json:"actualMs"`
-	Posterior   float64 `json:"posterior"`
-	Rect        Rect    `json:"rect"`
+	ConceptID   string    `json:"conceptId"`
+	ConceptName string    `json:"conceptName"`
+	Relation    string    `json:"relation,omitempty"`
+	MinMs       int64     `json:"minMs"`
+	MaxMs       int64     `json:"maxMs"`
+	Status      string    `json:"status"` // pending | waiting | met | missed
+	ActualMs    int64     `json:"actualMs"`
+	Posterior   float64   `json:"posterior"`
+	Rect        Rect      `json:"rect"`
+	Test        *TestView `json:"test,omitempty"` // sequential confirmation state
+	Polls       int       `json:"polls"`
 }
 
 // TimelineEvent is a dated step of an episode; expectation events carry the
@@ -157,17 +160,20 @@ type BeliefView struct {
 
 // Snapshot is the complete live state of the engine for the UI.
 type Snapshot struct {
-	Engine     EngineInfo   `json:"engine"`
-	Env        string       `json:"env"`
-	Phase      string       `json:"phase"`
-	UpdatedAt  time.Time    `json:"updatedAt"`
-	Concepts   int          `json:"concepts"`
-	Edges      int          `json:"edges"`
-	Task       *Episode     `json:"task"`
-	Frame      *FrameInfo   `json:"frame"`
-	OnScreen   []*Instance  `json:"onScreen"`
-	Probers    []ProberView `json:"probers"`
-	Beliefs    []BeliefView `json:"beliefs"`
+	Engine     EngineInfo     `json:"engine"`
+	Env        string         `json:"env"`
+	Phase      string         `json:"phase"`
+	UpdatedAt  time.Time      `json:"updatedAt"`
+	Concepts   int            `json:"concepts"`
+	Edges      int            `json:"edges"`
+	Task       *Episode       `json:"task"`
+	Frame      *FrameInfo     `json:"frame"`
+	OnScreen   []*Instance    `json:"onScreen"`
+	Probers    []ProberView   `json:"probers"`
+	Beliefs    []BeliefView   `json:"beliefs"`
+	Entropy    *EntropyReport `json:"entropy,omitempty"` // latest whole-screen entropy map
+	Foci       []Focus        `json:"foci,omitempty"`    // region watchers and their frequencies
+	Prototypes int            `json:"prototypes"`        // learned pixel patterns
 	Thresholds struct {
 		Identify float64 `json:"identify"`
 		Hard     float64 `json:"hard"`

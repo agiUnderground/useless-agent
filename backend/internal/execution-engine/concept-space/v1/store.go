@@ -120,4 +120,8 @@ type Store interface {
 	// Episode history (efficiency of configurations over time).
 	AppendEpisode(ep EpisodeRecord) error
 	ListEpisodes(limit int) ([]EpisodeRecord, error)
+
+	// Learned pixel prototypes of concepts.
+	SavePrototype(env string, pt Prototype) error
+	LoadPrototypes(env string) ([]Prototype, error)
 }

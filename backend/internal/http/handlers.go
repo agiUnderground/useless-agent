@@ -89,10 +89,39 @@ func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 		providerName, _ = config.GetDefaultProviderAndModel()
 	}
 
-	// Verify credentials exist for the chosen provider
-	if pcfg, ok := config.GetProviderConfig(providerName); !ok || pcfg.APIKey == "" {
-		http.Error(w, fmt.Sprintf("No API credentials configured for provider %q (model %q)", providerName, modelName), http.StatusBadRequest)
+	// Resolve the execution engine (default to the registered default engine)
+	// before the credential check: engines that work without an LLM do not
+	// need provider credentials.
+	engineName := strings.TrimSpace(receivedMessage.ExecutionEngine)
+	engineVersion := strings.TrimSpace(receivedMessage.ExecutionEngineVersion)
+	if engineName == "" {
+		info := executionengine.DefaultInfo()
+		engineName, engineVersion = info.Name, info.Version
+	} else if engineVersion == "" {
+		engine, ok := executionengine.Lookup(engineName, "")
+		if !ok {
+			http.Error(w, fmt.Sprintf("Unknown execution engine %q", engineName), http.StatusBadRequest)
+			return
+		}
+		info := engine.Info()
+		engineName, engineVersion = info.Name, info.Version
+	}
+	engine, engineOK := executionengine.Lookup(engineName, engineVersion)
+	if !engineOK {
+		http.Error(w, fmt.Sprintf("Unknown execution engine %q/%q", engineName, engineVersion), http.StatusBadRequest)
 		return
+	}
+	llmOptional := false
+	if o, ok := engine.(executionengine.OptionalLLM); ok && o.LLMOptional() {
+		llmOptional = true
+	}
+
+	// Verify credentials exist for the chosen provider
+	if !llmOptional {
+		if pcfg, ok := config.GetProviderConfig(providerName); !ok || pcfg.APIKey == "" {
+			http.Error(w, fmt.Sprintf("No API credentials configured for provider %q (model %q)", providerName, modelName), http.StatusBadRequest)
+			return
+		}
 	}
 
 	acknowledgment.ReceivedText = receivedMessage.Text
@@ -131,26 +160,6 @@ func LLMInputHandler(w http.ResponseWriter, r *http.Request) {
 		if thinkingLevel != requested {
 			log.Printf("Thinking level %q is not supported by model %q; using %q", requested, modelName, thinkingLevel)
 		}
-	}
-
-	// Resolve the execution engine (default to the registered default engine).
-	engineName := strings.TrimSpace(receivedMessage.ExecutionEngine)
-	engineVersion := strings.TrimSpace(receivedMessage.ExecutionEngineVersion)
-	if engineName == "" {
-		info := executionengine.DefaultInfo()
-		engineName, engineVersion = info.Name, info.Version
-	} else if engineVersion == "" {
-		engine, ok := executionengine.Lookup(engineName, "")
-		if !ok {
-			http.Error(w, fmt.Sprintf("Unknown execution engine %q", engineName), http.StatusBadRequest)
-			return
-		}
-		info := engine.Info()
-		engineName, engineVersion = info.Name, info.Version
-	}
-	if _, ok := executionengine.Lookup(engineName, engineVersion); !ok {
-		http.Error(w, fmt.Sprintf("Unknown execution engine %q/%q", engineName, engineVersion), http.StatusBadRequest)
-		return
 	}
 
 	// Create a new task for this request (starts in "in-the-queue" and emits initial update)

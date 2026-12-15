@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	// The driver is the pure-Go SQLite already used by the host.
@@ -113,6 +114,16 @@ CREATE TABLE IF NOT EXISTS episodes (
 	detail TEXT
 );
 CREATE INDEX IF NOT EXISTS episodes_started_idx ON episodes(started_at);
+CREATE TABLE IF NOT EXISTS prototypes (
+	env TEXT NOT NULL,
+	concept_id TEXT NOT NULL,
+	prober_id TEXT NOT NULL,
+	data TEXT NOT NULL,
+	hits INTEGER NOT NULL DEFAULT 0,
+	misses INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (env, concept_id, created_at)
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate concept space db: %w", err)
@@ -279,3 +290,41 @@ func (s *SQLiteStore) ListEpisodes(limit int) ([]EpisodeRecord, error) {
 
 // ErrNotFound is returned for missing rows.
 var ErrNotFound = errors.New("not found")
+
+// SavePrototype stores a learned pixel prototype.
+func (s *SQLiteStore) SavePrototype(env string, pt Prototype) error {
+	data := make([]string, len(pt.Data))
+	for i, v := range pt.Data {
+		data[i] = fmt.Sprint(v)
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO prototypes(env, concept_id, prober_id, data, hits, misses, created_at) VALUES(?,?,?,?,?,?,?)`,
+		env, pt.ConceptID, pt.ProberID, strings.Join(data, ","), pt.Hits, pt.Misses, pt.CreatedAt.UnixNano())
+	return err
+}
+
+// LoadPrototypes loads the pixel prototypes of an environment.
+func (s *SQLiteStore) LoadPrototypes(env string) ([]Prototype, error) {
+	rows, err := s.db.Query(`SELECT concept_id, prober_id, data, hits, misses, created_at FROM prototypes WHERE env=? ORDER BY created_at`, env)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Prototype
+	for rows.Next() {
+		var pt Prototype
+		var data string
+		var ts int64
+		if err := rows.Scan(&pt.ConceptID, &pt.ProberID, &data, &pt.Hits, &pt.Misses, &ts); err != nil {
+			return nil, err
+		}
+		pt.CreatedAt = time.Unix(0, ts)
+		for _, v := range strings.Split(data, ",") {
+			var f float64
+			if _, err := fmt.Sscan(v, &f); err == nil {
+				pt.Data = append(pt.Data, float32(f))
+			}
+		}
+		out = append(out, pt)
+	}
+	return out, rows.Err()
+}

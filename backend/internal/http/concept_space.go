@@ -114,6 +114,7 @@ func ConceptSpaceObserveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	s.StartSentinel(conceptspace.HostCapture, conceptspace.DefaultSentinelConfig())
 	rn := conceptspace.NewRunner(conceptspace.RunnerDeps{
 		Space: s, Capture: conceptspace.HostCapture, Cursor: conceptspace.HostCursor, Windows: conceptspace.HostWindows,
 	})
