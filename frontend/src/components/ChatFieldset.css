@@ -122,11 +122,12 @@
 .chat-fieldset.user-assist-active legend::after {
   content: 'User Assist';
   display: inline-block;
-  background-color: #e7e9ec;
-  color: #2c313a;
-  font-size: 12px;
-  font-weight: bold;
-  padding: 2px 8px;
+  background-color: #d4a94a;
+  color: #0b0d10;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 9px;
   border-radius: 10px;
   animation: badgePulse 2s ease-in-out infinite;
   position: absolute;
@@ -143,26 +144,38 @@
 
 @keyframes badgePulse {
   0%, 100% {
-    box-shadow: 0 0 5px rgba(231, 233, 236, 0.5);
+    box-shadow: 0 0 0 1px rgba(212, 169, 74, 0.25);
   }
   50% {
-    box-shadow: 0 0 10px rgba(231, 233, 236, 0.8);
+    box-shadow: 0 0 0 3px rgba(212, 169, 74, 0.18);
   }
 }
 
 /* User-assist chat input color */
 .chat-fieldset.user-assist-active legend {
-  color: #e7e9ec;
+  color: #d4a94a;
 }
 
 #llmChatInput.user-assist-active {
-  background-color: rgba(231, 233, 236, 0.1);
-  border-color: rgba(231, 233, 236, 0.3);
+  background-color: rgba(212, 169, 74, 0.07);
+  border-color: rgba(212, 169, 74, 0.45);
 }
 
 #llmChatInput.user-assist-active:focus {
-  border-color: rgba(231, 233, 236, 0.5);
-  box-shadow: 0 0 0 2px rgba(231, 233, 236, 0.2);
+  border-color: #d4a94a;
+  box-shadow: 0 0 0 2px rgba(212, 169, 74, 0.18);
+}
+
+/* Send becomes the gold action while user-assist is active */
+#llmSendButton.user-assist-active {
+  background: #d4a94a;
+  border-color: #d4a94a;
+  color: #0b0d10;
+}
+
+#llmSendButton.user-assist-active:hover {
+  background: #e0b95c;
+  border-color: #e0b95c;
 }
 
 /* Chat fieldset shrunk state */

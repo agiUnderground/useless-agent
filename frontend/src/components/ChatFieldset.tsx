@@ -456,7 +456,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       
       {/* Send button */}
       <button
-        className="control-button"
+        className={`control-button ${userAssistActive ? 'user-assist-active' : ''}`}
         id="llmSendButton"
         style={{ marginTop: '10px' }}
         onClick={() => handleSubmit()}
