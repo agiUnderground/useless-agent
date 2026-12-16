@@ -55,11 +55,12 @@ type Space struct {
 	// The desktop image as it was when nothing covered it (every bgStride
 	// pixels): what "the desktop" looks like at each place when it is a
 	// wallpaper and has no single color.
-	bgFrame   []rgb
+	bgVal     []rgb
+	bgKnown   []bool
 	bgW, bgH  int
-	bgPrev    []rgb
-	bgPrevAt  time.Time
-	bgChanged []int64
+	bgPrev    []rgb   // each cell's value in the previous frame (prevAt > 0: valid)
+	bgPrevAt  []int64 // unix ms of that previous frame; 0 when none
+	bgChanged []int64 // since when a known cell has been different
 
 	current  *Episode
 	episodes []EpisodeRecord
@@ -756,77 +757,90 @@ const (
 	bgTolerance = 28 // how far from the remembered image a desktop pixel may be
 )
 
-// learnBackground keeps the desktop image itself. A wallpaper has no single
-// color, so the desktop's color cannot tell a window from it; the pixels the
-// desktop had at each place can. The image is taken from two consecutive
-// still screens (the desktop is at its emptiest before anything is done); a
-// cell that has been different for ten minutes becomes desktop itself (a
-// changed wallpaper, or something that was open at the start). Nothing is
-// learned while the screen is locked: that is not the desktop.
+// learnBackground keeps the desktop image itself, cell by cell. A wallpaper
+// has no single color, so the desktop's color cannot tell a window from it;
+// the pixels the desktop had at each place can. A cell is learned when it
+// is not under a window, a menu or a dialog and has been still over two
+// frames (so a window that is open is never learned as desktop; its cells
+// are learned once it is gone); a known cell that has been different for
+// ten minutes becomes desktop itself (a changed wallpaper). Nothing is
+// learned while the screen is locked.
 func (s *Space) learnBackground(obs *Observation) {
-	if _, ok := s.envStats["desktop.color"]; ok && len(s.bgFrame) == 0 {
+	if _, ok := s.envStats["desktop.color"]; ok && !s.anyBackgroundKnown() {
 		return // a flat desktop: its color is enough
 	}
 	if len(obs.Evidence("de.lock-screen")) > 0 {
-		s.bgPrev = nil
+		s.bgPrevAt = nil
 		return
 	}
 	gw, gh := (obs.W+bgStride-1)/bgStride, (obs.H+bgStride-1)/bgStride
-	cur := make([]rgb, gw*gh)
-	for gy := 0; gy < gh; gy++ {
-		for gx := 0; gx < gw; gx++ {
-			cur[gy*gw+gx] = obs.Pix[min(obs.H-1, gy*bgStride+bgStride/2)*obs.W+min(obs.W-1, gx*bgStride+bgStride/2)]
+	if len(s.bgVal) != gw*gh { // first time, or the screen changed size
+		s.bgVal, s.bgKnown, s.bgPrev, s.bgPrevAt, s.bgChanged = make([]rgb, gw*gh), make([]bool, gw*gh), make([]rgb, gw*gh), make([]int64, gw*gh), make([]int64, gw*gh)
+		s.bgW, s.bgH = gw, gh
+	}
+	now, nowMs := time.Now(), time.Now().UnixMilli()
+	for i := range s.bgVal {
+		x, y := (i%gw)*bgStride+bgStride/2, (i/gw)*bgStride+bgStride/2
+		blocked := false
+		for _, cid := range []string{CWindow, CMenu, "desktop.dialog"} {
+			for _, e := range obs.Evidence(cid) {
+				if e.Rect.ContainsPoint(x, y) {
+					blocked = true
+					break
+				}
+			}
 		}
-	}
-	now := time.Now()
-	if len(s.bgFrame) == 0 {
-		if len(s.bgPrev) == len(cur) && now.Sub(s.bgPrevAt) < 5*time.Second && agree(s.bgPrev, cur) >= 0.985 {
-			s.bgFrame, s.bgW, s.bgH = cur, gw, gh
-			s.bgChanged = make([]int64, len(cur))
-		}
-		s.bgPrev, s.bgPrevAt = cur, now
-		return
-	}
-	if len(s.bgFrame) != len(cur) { // the screen changed size: start over
-		s.bgFrame, s.bgPrev, s.bgPrevAt = nil, cur, now
-		return
-	}
-	for i, c := range cur {
-		if dist(c, s.bgFrame[i]) <= bgTolerance {
-			s.bgChanged[i] = 0
+		if blocked { // under something: not desktop, and no memory of it
+			s.bgPrevAt[i], s.bgChanged[i] = 0, 0
 			continue
 		}
-		if s.bgChanged[i] == 0 {
+		c := obs.Pix[min(obs.H-1, y)*obs.W+min(obs.W-1, x)]
+		if !s.bgKnown[i] {
+			if s.bgPrevAt[i] > 0 && nowMs-s.bgPrevAt[i] < 5000 && dist(s.bgPrev[i], c) <= bgTolerance {
+				s.bgVal[i], s.bgKnown[i] = c, true
+			}
+			s.bgPrev[i], s.bgPrevAt[i] = c, nowMs
+			continue
+		}
+		if dist(c, s.bgVal[i]) <= bgTolerance {
+			s.bgChanged[i] = 0
+		} else if s.bgChanged[i] == 0 {
 			s.bgChanged[i] = now.Unix()
 		} else if now.Unix()-s.bgChanged[i] > 600 {
-			s.bgFrame[i] = c
+			s.bgVal[i] = c
 			s.bgChanged[i] = 0
 		}
 	}
 }
 
-func agree(a, b []rgb) float64 {
-	same := 0
-	for i := range a {
-		if dist(a[i], b[i]) <= bgTolerance {
-			same++
+// AnyBackgroundKnown reports whether the desktop image is remembered at all.
+func (s *Space) AnyBackgroundKnown() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.anyBackgroundKnown()
+}
+
+func (s *Space) anyBackgroundKnown() bool {
+	for _, k := range s.bgKnown {
+		if k {
+			return true
 		}
 	}
-	return float64(same) / float64(len(a))
+	return false
 }
 
 // backgroundAt is the remembered desktop image at a screen position.
 func (s *Space) backgroundAt(x, y int) (rgb, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if len(s.bgFrame) == 0 || s.bgW == 0 {
+	if len(s.bgVal) == 0 || s.bgW == 0 {
 		return rgb{}, false
 	}
 	i := (y/bgStride)*s.bgW + x/bgStride
-	if i < 0 || i >= len(s.bgFrame) {
+	if i < 0 || i >= len(s.bgVal) || !s.bgKnown[i] {
 		return rgb{}, false
 	}
-	return s.bgFrame[i], true
+	return s.bgVal[i], true
 }
 
 // DesktopColor is the remembered color of an empty desktop.

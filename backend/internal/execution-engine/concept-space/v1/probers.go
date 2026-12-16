@@ -2103,7 +2103,7 @@ func (p screenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 		if scope.Space == nil {
 			return nil, nil
 		}
-		if _, ok := scope.Space.backgroundAt(obs.W/2, obs.H/2); !ok {
+		if !scope.Space.AnyBackgroundKnown() {
 			return nil, nil
 		}
 		hits, n := 0, 0
@@ -2214,7 +2214,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			if scope.Space == nil {
 				return nil, nil
 			}
-			if _, ok := scope.Space.backgroundAt(obs.W/2, obs.H/2); !ok {
+			if !scope.Space.AnyBackgroundKnown() {
 				return nil, nil
 			}
 			known = true

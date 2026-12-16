@@ -1716,11 +1716,17 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 		}
 		// Where to look: the area around the acted instance where the
 		// expectation is supposed to show up (below a button for a menu).
+		// Every place the expected thing may show up in (above a bottom
+		// panel, below a top one, near) — the union, so the look for it is
+		// not narrowed to the first alternative.
 		var hint Rect
 		for _, e := range pending {
 			if h := expectedArea(e.Relation, inst.Rect, obsRectSize(r)); !h.Empty() {
-				hint = h
-				break
+				if hint.Empty() {
+					hint = h
+				} else {
+					hint = Rect{X0: min(hint.X0, h.X0), Y0: min(hint.Y0, h.Y0), X1: max(hint.X1, h.X1), Y1: max(hint.Y1, h.Y1)}
+				}
 			}
 		}
 		sleep := min(poll, deadline-elapsed)
