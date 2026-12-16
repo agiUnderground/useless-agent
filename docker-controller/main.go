@@ -380,7 +380,7 @@ func (c *dockerClient) ensureKdeImage(base string) error {
 	if _, labels := c.imageMeta(kdeImageTag); baseID != "" && labels[baseLabel] == baseID {
 		return nil
 	}
-	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, kdeDesktopTag, base), url.Values{"labels": {baseLabel + "=" + baseID}})
+	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, kdeDesktopTag, base), url.Values{"labels": {`{"` + baseLabel + `":"` + baseID + `"}`}})
 }
 
 // imageMeta is an image's id and labels ("" when it does not exist).
