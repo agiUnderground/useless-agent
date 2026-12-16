@@ -68,6 +68,7 @@ func main() {
 	mux.HandleFunc("/ws", websocket.WSHandler)
 	mux.HandleFunc("/screenshot", httpHandlers.ScreenshotHandler)
 	mux.HandleFunc("/mouse-input", mouse.MouseInputHandler)
+	mux.HandleFunc("/mouse-move", mouse.MouseMoveHandler)
 	mux.HandleFunc("/mouse-click", mouse.MouseClickHandler)
 	mux.HandleFunc("/llm-input", httpHandlers.LLMInputHandler)
 	mux.HandleFunc("/models", httpHandlers.ModelsHandler)

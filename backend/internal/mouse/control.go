@@ -71,16 +71,32 @@ func MouseInputHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write(jsonBytes)
 }
 
-// MouseClickHandler handles mouse click HTTP requests
+// MouseMoveHandler moves the cursor to an absolute position of the screen
+// (x, y in screen pixels): what the session view's cursor control sends.
+func MouseMoveHandler(w http.ResponseWriter, r *http.Request) {
+	x, _ := strconv.Atoi(r.URL.Query().Get("x"))
+	y, _ := strconv.Atoi(r.URL.Query().Get("y"))
+	mouseMutex.Lock()
+	robotgo.Move(x, y)
+	mouseMutex.Unlock()
+	writeOK(w)
+}
+
+// MouseClickHandler clicks at the current cursor position; button is left
+// (default) or right.
 func MouseClickHandler(w http.ResponseWriter, r *http.Request) {
-	robotgo.Click()
+	button := r.URL.Query().Get("button")
+	if button != "right" {
+		button = "left"
+	}
+	mouseMutex.Lock()
+	robotgo.Click(button)
+	mouseMutex.Unlock()
+	writeOK(w)
+}
 
-	var response []map[string]interface{}
-	response = append(response, map[string]interface{}{
-		"result": "ok",
-	})
-
-	jsonBytes, err := json.Marshal(response)
+func writeOK(w http.ResponseWriter) {
+	jsonBytes, err := json.Marshal([]map[string]interface{}{{"result": "ok"}})
 	if err != nil {
 		http.Error(w, "Failed to encode JSON", http.StatusInternalServerError)
 		return

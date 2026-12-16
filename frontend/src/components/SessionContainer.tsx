@@ -75,6 +75,67 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
   const [isFocused, setIsFocused] = useState(false);
   const [showImage, setShowImage] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+
+  // Cursor control: while on, the pointer over the session image is the
+  // session's own pointer — its position goes out as it moves, a click or a
+  // right-click goes where it happens.
+  const [cursorControl, setCursorControl] = useState(false);
+  const cursorLastSend = useRef(0);
+  const cursorPending = useRef<{ x: number; y: number } | null>(null);
+
+  // A point of the image in the session's screen pixels (the image is scaled).
+  const sessionPoint = (e: React.MouseEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    const r = img.getBoundingClientRect();
+    if (!img.naturalWidth || !img.naturalHeight || r.width === 0 || r.height === 0) return null;
+    return {
+      x: Math.min(img.naturalWidth - 1, Math.max(0, Math.round(((e.clientX - r.left) / r.width) * img.naturalWidth))),
+      y: Math.min(img.naturalHeight - 1, Math.max(0, Math.round(((e.clientY - r.top) / r.height) * img.naturalHeight))),
+    };
+  };
+  const sendCursorPosition = useCallback(
+    (x: number, y: number) => {
+      fetch(CONFIG.getHttpUrl(session.ip, `mouse-move?x=${x}&y=${y}`))
+        .then((r) => r.text())
+        .catch(() => undefined);
+    },
+    [session.ip],
+  );
+
+  const handleCursorMove = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!cursorControl) return;
+    const p = sessionPoint(e);
+    if (!p) return;
+    // At most one position every 40 ms; the last one is kept and sent next.
+    if (performance.now() - cursorLastSend.current >= 40) {
+      cursorLastSend.current = performance.now();
+      sendCursorPosition(p.x, p.y);
+      return;
+    }
+    cursorPending.current = p;
+    setTimeout(() => {
+      const q = cursorPending.current;
+      if (!q || performance.now() - cursorLastSend.current < 40) return;
+      cursorPending.current = null;
+      cursorLastSend.current = performance.now();
+      sendCursorPosition(q.x, q.y);
+    }, 45);
+  };
+  const handleCursorClick = async (e: React.MouseEvent<HTMLImageElement>, button: 'left' | 'right') => {
+    e.preventDefault();
+    e.stopPropagation();
+    const p = sessionPoint(e);
+    if (!p) return;
+    cursorPending.current = null;
+    cursorLastSend.current = performance.now();
+    try {
+      // The pointer is placed first, then clicked: one after the other.
+      await fetch(CONFIG.getHttpUrl(session.ip, `mouse-move?x=${p.x}&y=${p.y}`));
+      await fetch(CONFIG.getHttpUrl(session.ip, `mouse-click?button=${button}`));
+    } catch (error) {
+      console.error(`Error sending ${button} click to ${session.ip}:`, error);
+    }
+  };
   const [recordingElapsedMs, setRecordingElapsedMs] = useState(0);
   const [recordingSaved, setRecordingSaved] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
@@ -433,6 +494,21 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
         <span>Session: {session.ip}</span>
         <button
           type="button"
+          className={`cursor-btn ${cursorControl ? 'active' : ''}`}
+          title={
+            cursorControl
+              ? 'Stop controlling the cursor in this session'
+              : 'Control the cursor in this session: move over the image, click, right-click'
+          }
+          aria-pressed={cursorControl}
+          onClick={() => setCursorControl((v) => !v)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 1.5 12.5 8 8.3 8.9 10.6 13.6 8.6 14.5 6.4 9.8 3 12.5Z" fill="currentColor" />
+          </svg>
+        </button>
+        <button
+          type="button"
           className={`rec-btn ${isRecording ? 'recording' : ''} ${recordingSaved ? 'saved' : ''}`}
           title={
             recordingError ||
@@ -466,10 +542,13 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
           {/* Screenshot image */}
           <img
             ref={imgRef}
-            className={`screenshot-img ${showImage ? '' : 'hidden'}`}
+            className={`screenshot-img ${showImage ? '' : 'hidden'} ${cursorControl ? 'cursor-controlled' : ''}`}
             alt={`Video stream from ${session.ip}`}
             draggable={false}
-            onDoubleClick={handleFullscreen}
+            onDoubleClick={cursorControl ? undefined : handleFullscreen}
+            onMouseMove={handleCursorMove}
+            onClick={cursorControl ? (e) => handleCursorClick(e, 'left') : undefined}
+            onContextMenu={cursorControl ? (e) => handleCursorClick(e, 'right') : undefined}
             onLoad={handleImageLoad}
           />
           

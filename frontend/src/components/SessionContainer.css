@@ -274,6 +274,60 @@
   transition: background-color 0.2s ease;
 }
 
+/* Cursor control: a square next to Rec. While it is on, the pointer over the
+   session image drives the session's own pointer (crosshair there). */
+.cursor-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #7f8793;
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.cursor-btn svg {
+  display: block;
+  width: 11px;
+  height: 11px;
+}
+
+.cursor-btn:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-color);
+  color: #c9cfd7;
+}
+
+.cursor-btn:focus {
+  outline: none;
+}
+
+.cursor-btn:focus-visible {
+  border-color: #e7e9ec;
+}
+
+.cursor-btn.active {
+  background-color: rgba(231, 233, 236, 0.12);
+  border-color: #e7e9ec;
+  color: #e7e9ec;
+}
+
+/* The cursor button takes the free space; Rec follows it directly. */
+.cursor-btn + .rec-btn {
+  margin-left: 0;
+}
+
+.screenshot-img.cursor-controlled {
+  cursor: crosshair;
+}
+
 .rec-btn.recording {
   color: #e0524f;
   border-color: rgba(244, 67, 54, 0.4);
