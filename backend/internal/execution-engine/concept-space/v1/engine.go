@@ -60,9 +60,18 @@ func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executi
 		cdeps := *deps
 		cdeps.Reporter = chain
 		var results []string
+		var last *Resolution
 		for i, clause := range clauses {
+			// "open the menu and close it": a bare pronoun is the thing the
+			// task before was about.
+			if last != nil && hasBarePronoun(clause) {
+				clause = replacePronoun(clause, last.ConceptName)
+			}
 			chain.Reporter.UpdateSubtask(task.ID, 1, fmt.Sprintf("Task %d of %d: %s", i+1, len(clauses), clause), true, nil)
-			err := runOne(ctx, task, &cdeps, s, clause, i+1, len(clauses))
+			res, err := runOne(ctx, task, &cdeps, s, clause, i+1, len(clauses))
+			if res != nil {
+				last = res
+			}
 			if err != nil {
 				results = append(results, fmt.Sprintf("%d. %s — %s", i+1, clause, err.Error()))
 				for j := i + 1; j < len(clauses); j++ {
@@ -76,7 +85,8 @@ func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executi
 		chain.Reporter.UpdateTaskStatus(task.ID, executionengine.StatusCompleted, strings.Join(results, "; "))
 		return nil
 	}
-	return runOne(ctx, task, deps, s, task.Message, 1, 1)
+	_, err = runOne(ctx, task, deps, s, task.Message, 1, 1)
+	return err
 }
 
 // chainReporter forwards progress but holds back the task status: a chain
@@ -87,8 +97,30 @@ type chainReporter struct {
 
 func (c *chainReporter) UpdateTaskStatus(taskID, status, message string) {}
 
+// hasBarePronoun reports whether a clause says "it", "them" or "that".
+func hasBarePronoun(clause string) bool {
+	for _, w := range wordSplit.FindAllString(strings.ToLower(clause), -1) {
+		if w == "it" || w == "them" || w == "that" || w == "one" || w == "him" || w == "her" {
+			return true
+		}
+	}
+	return false
+}
+
+// replacePronoun puts the thing the previous task was about in place of
+// its pronoun.
+func replacePronoun(clause, name string) string {
+	for _, p := range []string{" it ", " them ", " that ", " one ", " him ", " her "} {
+		if i := strings.Index(" "+clause+" ", p); i >= 0 {
+			padded := " " + clause + " "
+			return strings.TrimSpace(padded[:i] + " " + name + " " + padded[i+len(p):])
+		}
+	}
+	return clause + " " + name
+}
+
 // runOne executes one task (one clause of a request) on the concept space.
-func runOne(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies, s *Space, request string, index, total int) error {
+func runOne(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies, s *Space, request string, index, total int) (*Resolution, error) {
 	r := NewRunner(RunnerDeps{
 		Space:    s,
 		TaskID:   task.ID,
@@ -108,7 +140,10 @@ func runOne(ctx context.Context, task *executionengine.Task, deps *executionengi
 			}
 		},
 	})
-	return r.Run(ctx)
+	if err := r.Run(ctx); err != nil {
+		return r.Episode().Target, err
+	}
+	return r.Episode().Target, nil
 }
 
 func init() { executionengine.Register(New()) }
@@ -1940,15 +1975,23 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 func (r *Runner) learn(inst *Instance, att Attempt) {
 	hit := att.Outcome == "met"
 	learned := 0
+	// A way learns from whether it worked. A command learns only from its
+	// own failure (not installed, exited with an error): when the command
+	// ran but the expected result was not confirmed in time, the command is
+	// not at fault — the window may have been slow — and it keeps its place.
 	if e, ok := r.s.graph.EdgeByID(r.plan.EdgeID); ok && (e.Relation == RelMeans || e.Relation == RelDoneBy) {
 		r.s.Learn(e, "", hit)
 		learned++
 	}
 	if cmd, _ := r.plan.Params["cmd"].(string); cmd != "" {
+		cmdHit := hit
+		if !hit && att.Outcome != "error" {
+			cmdHit = true
+		}
 		for _, cid := range append([]string{r.ep.Target.ActOn}, r.s.graph.Lineage(r.ep.Target.ActOn)...) {
 			for _, e := range r.s.graph.Out(cid, RelDoneBy) {
 				if e.MetaString("cmd") == cmd {
-					r.s.Learn(e, "", hit)
+					r.s.Learn(e, "", cmdHit)
 					learned++
 				}
 			}

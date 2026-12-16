@@ -2067,6 +2067,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	bg, known := rgb{}, false
 	if scope.Space != nil {
 		bg, known = scope.Space.DesktopColor()
+		_ = scope.Space.ensureEvidence(ctx, obs, "desktop.panel", 0)
 	}
 	if !known {
 		est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24)
@@ -2098,6 +2099,20 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			continue
 		}
 		density := float64(c.Area) / float64(max(1, (c.Rect.X1-c.Rect.X0)*(c.Rect.Y1-c.Rect.Y0)))
+		// Panels and docks are strips at the screen's edges, not windows.
+		if r.H() <= 80 || r.W() <= 120 {
+			continue
+		}
+		strip := false
+		for _, pn := range obs.Evidence("desktop.panel") {
+			if pn.Rect.Intersection(r).Area()*10 >= r.Area()*6 {
+				strip = true
+				break
+			}
+		}
+		if strip {
+			continue
+		}
 		conf := clamp(0.6+0.3*density, 0, 0.92)
 		out = append(out, &Evidence{ConceptID: CWindow, ProberID: p.ID(), Conf: round(conf, 2), Rect: r, At: time.Now(),
 			Details: map[string]any{"static": true, "source": "covers the desktop", "cells": c.Area, "density": round(density, 2), "shape": "rectangle", "shapeConf": 0.7, "color": hexColor(bg)}})

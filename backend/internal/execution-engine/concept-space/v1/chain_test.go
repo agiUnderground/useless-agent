@@ -1,6 +1,7 @@
 package conceptspace
 
 import (
+	"strings"
 	"testing"
 
 	executionengine "useless-agent/internal/execution-engine"
@@ -45,5 +46,23 @@ func TestClauses(t *testing.T) {
 				t.Errorf("%q[%d] = %q, want %q", text, i, got[i], want[i])
 			}
 		}
+	}
+}
+
+func TestPronounCarriesTheThing(t *testing.T) {
+	cases := map[[2]string]string{
+		{"close it", "applications menu"}:      "close applications menu",
+		{"then close it", "applications menu"}: "close applications menu",
+		{"close that", "file manager"}:         "close file manager",
+	}
+	for in, want := range cases {
+		got := replacePronoun(in[0], in[1])
+		got = strings.TrimPrefix(got, "then ")
+		if got != want {
+			t.Errorf("replacePronoun(%q, %q) = %q, want %q", in[0], in[1], got, want)
+		}
+	}
+	if !hasBarePronoun("and close it") || hasBarePronoun("and close the menu") {
+		t.Fatal("pronoun detection off")
 	}
 }

@@ -170,8 +170,8 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 				}
 			}
 		} else {
-			for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
-				if w.Identified && !r.looksLikeMenu(ev, w.Rect) {
+			for _, w := range ev.Evaluate(ctx, CWindow, 24) {
+				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
 					targets = append(targets, w)
 				}
 			}
@@ -233,7 +233,7 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 		left := 0
 		ev := r.s.NewEvaluator(obs)
 		for _, w := range ev.Evaluate(ctx, CWindow, 24) {
-			if w.Identified && !r.looksLikeMenu(ev, w.Rect) {
+			if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
 				left++
 			}
 		}
@@ -249,6 +249,17 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 		report = append(report, "nothing was open")
 	}
 	return r.finish("completed", fmt.Sprintf("%s: %s", epRequest(r), strings.Join(report, "; ")))
+}
+
+// coveredByPanel reports whether a "window" is really a panel strip (the
+// panel runs the whole width at the top and is sometimes seen as a patch).
+func (r *Runner) coveredByPanel(obs *Observation, rect Rect) bool {
+	for _, pn := range obs.Evidence("desktop.panel") {
+		if pn.Rect.Intersection(rect).Area()*10 >= rect.Area()*6 {
+			return true
+		}
+	}
+	return false
 }
 
 func epRequest(r *Runner) string {
