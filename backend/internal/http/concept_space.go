@@ -106,6 +106,10 @@ func ConceptSpaceGraphHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if q.Get("all") == "1" {
+		writeJSON(w, http.StatusOK, s.AllView())
+		return
+	}
 	conceptID := q.Get("concept")
 	depth := 2
 	if d, err := strconv.Atoi(q.Get("depth")); err == nil && d > 0 && d <= 4 {

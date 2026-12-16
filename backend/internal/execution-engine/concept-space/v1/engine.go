@@ -2519,6 +2519,32 @@ func (s *Space) edgeView(e *Edge) *EdgeView {
 	return v
 }
 
+// AllView is the whole concept space as the catalogue the Execution engines
+// view lists: every concept and every relation, with all their metainfo.
+func (s *Space) AllView() map[string]interface{} {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	concepts := make([]map[string]interface{}, 0, s.graph.ConceptCount())
+	for _, c := range s.graph.Concepts() {
+		concepts = append(concepts, map[string]interface{}{
+			"id": c.ID, "name": c.Name, "description": c.Description, "kind": c.Kind, "aliases": c.Aliases,
+			"probers": c.Probers, "prior": round(c.Prior, 3), "falsePositive": round(c.FalsePositive, 3), "assumed": round(c.Assumed, 3),
+			"salient": c.Salient, "taskable": c.Taskable, "passive": c.Passive, "hidden": c.Hidden, "attributes": c.Attributes,
+			"p": round(s.edgeProbPrior(c.Prior), 3),
+		})
+	}
+	edges := make([]map[string]interface{}, 0, len(s.graph.Edges()))
+	for _, e := range s.graph.Edges() {
+		edges = append(edges, map[string]interface{}{
+			"id": e.ID, "from": e.From, "to": e.To, "relation": e.Relation, "p": round(s.edgeProb(e), 3), "pPrior": round(e.P, 3),
+			"optional": e.Optional, "meta": e.Meta,
+		})
+	}
+	return map[string]interface{}{"concepts": concepts, "edges": edges}
+}
+
+func (s *Space) edgeProbPrior(p float64) float64 { return p }
+
 // GraphView returns the neighborhood of a concept (default: the target of the
 // current episode, else the applications button).
 func (s *Space) GraphView(conceptID string, depth int) map[string]interface{} {

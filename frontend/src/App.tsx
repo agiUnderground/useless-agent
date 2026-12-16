@@ -16,9 +16,10 @@ import {
 import LoginPage from './components/LoginPage';
 import WorkspaceApp from './components/WorkspaceApp';
 import InventoryView from './components/InventoryView';
+import ExecutionEnginesView from './components/ExecutionEnginesView';
 import { isActiveTaskStatus, runKillSwitch, KillSwitchReport } from './killSwitch';
 
-type NavTab = 'workspaces' | 'inventory';
+type NavTab = 'workspaces' | 'inventory' | 'engines';
 
 const App: React.FC = () => {
   const [auth, setAuth] = useState<AuthData | null>(() => loadStoredAuth());
@@ -654,7 +655,28 @@ const App: React.FC = () => {
             <span className="shell-nav-label">Inventory</span>
             <span className="shell-nav-count">{inventory.length}</span>
           </button>
+
+          <button
+            type="button"
+            className={`shell-nav-btn ${activeNav === 'engines' ? 'active' : ''}`}
+            title="Execution engines"
+            aria-label="Execution engines"
+            onClick={() => {
+              setActiveNav('engines');
+              setIsExpanded(false);
+            }}
+          >
+            <svg className="shell-nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="5" cy="5" r="2.1" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="11.5" cy="11" r="2.1" stroke="currentColor" strokeWidth="1.4" />
+              <circle cx="11.8" cy="4.2" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M6.6 6.6 9.9 9.6M6.8 4.9 10.5 4.3" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+            <span className="shell-nav-label">Execution engines</span>
+          </button>
         </nav>
+
+      {activeNav === 'engines' && <ExecutionEnginesView />}
 
         <div className="shell-nav-footer">
           <div className="shell-user-info">
