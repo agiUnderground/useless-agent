@@ -325,9 +325,11 @@ RUN printf '%%s\n' \
 `
 
 // kdeAppDockerfile puts the app image's current server binary on top of the
-// KDE desktop image (first %s: the desktop image, second: the app image).
-const kdeAppDockerfile = `FROM %s
-COPY --from=%s /app/main /app/main
+// KDE desktop image (first %s: the app image, named as a stage; second: the
+// desktop image).
+const kdeAppDockerfile = `FROM %s AS app
+FROM %s
+COPY --from=app /app/main /app/main
 `
 
 var buildMu sync.Mutex
@@ -380,7 +382,7 @@ func (c *dockerClient) ensureKdeImage(base string) error {
 	if _, labels := c.imageMeta(kdeImageTag); baseID != "" && labels[baseLabel] == baseID {
 		return nil
 	}
-	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, kdeDesktopTag, base), url.Values{"labels": {`{"` + baseLabel + `":"` + baseID + `"}`}})
+	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, base, kdeDesktopTag), url.Values{"labels": {`{"` + baseLabel + `":"` + baseID + `"}`}})
 }
 
 // imageMeta is an image's id and labels ("" when it does not exist).
