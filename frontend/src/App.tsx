@@ -676,7 +676,6 @@ const App: React.FC = () => {
           </button>
         </nav>
 
-      {activeNav === 'engines' && <ExecutionEnginesView />}
 
         <div className="shell-nav-footer">
           <div className="shell-user-info">
@@ -959,6 +958,8 @@ const App: React.FC = () => {
       )}
 
       {/* Inventory View */}
+      {activeNav === 'engines' && <ExecutionEnginesView />}
+
       {activeNav === 'inventory' && (
         <InventoryView
           servers={inventory}
