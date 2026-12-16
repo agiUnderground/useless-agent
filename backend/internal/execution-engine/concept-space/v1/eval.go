@@ -244,6 +244,11 @@ func (ev *Evaluator) check(ctx context.Context, inst *Instance, e *Edge) (float6
 	if e.Relation == RelLocated && target.Kind == KindRelation {
 		ref, ok := ev.referenceRect(e.MetaString("of"), inst)
 		if !ok {
+			// A reference that cannot be observed (a workspace, the whole
+			// display) neither confirms nor refutes the instance.
+			if of := e.MetaString("of"); of != "" && len(g.AnchorConcepts(of)) == 0 && len(ev.obs.Evidence(of)) == 0 {
+				return 0.5, nil, "structural"
+			}
 			return 0.02, nil, "no reference instance of " + e.MetaString("of")
 		}
 		conf = spatialConf(e.To, inst.Rect, ref)

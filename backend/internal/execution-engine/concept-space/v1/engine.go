@@ -414,6 +414,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		return nil
 	}
+	if already := r.alreadySo(ctx, res, actOn); already {
+		return r.finish(executionengine.StatusCompleted, fmt.Sprintf("%s: already so — %s is on screen, nothing to do", r.ep.Request, res.ConceptName))
+	}
 	plans := r.s.Plans(res.ActionID, actOn)
 	if len(plans) == 0 {
 		// The concept space has no way: ask outside for the missing

@@ -167,6 +167,9 @@ func lemmatize(w string, vocab map[string]bool) string {
 // "open a menu and click settings" is two tasks, the second after the first.
 var clauseSplit = regexp.MustCompile(`\s+(?:and|then|afterwards|after that|and then)\s+|\s*[;,]\s*|\s+then\s+`)
 
+// debugResolve traces the request resolver.
+var debugResolve = false
+
 // Clauses splits a request into its tasks; conjunctions inside a name
 // ("drag and drop") are not separations, so a clause must carry a goal of
 // its own to count.
@@ -179,6 +182,13 @@ func Clauses(text string) []string {
 	for i := range parts {
 		for j, p := range []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take"} {
 			parts[i] = strings.ReplaceAll(parts[i], fmt.Sprintf("\x00%d\x00", j), p)
+		}
+		// A clause may still start with its conjunction ("then close it").
+		parts[i] = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(parts[i]), " ,;"))
+		for _, lead := range []string{"then ", "and ", "afterwards ", "after that ", "also ", "next "} {
+			if strings.HasPrefix(parts[i], lead) {
+				parts[i] = strings.TrimSpace(strings.TrimPrefix(parts[i], lead))
+			}
 		}
 	}
 	var out []string
@@ -455,7 +465,18 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	var objectPhrase []string
 	objectAt := -1
 	if len(matches) > 0 {
-		sort.SliceStable(matches, func(i, j int) bool { return len(matches[i].phrase) > len(matches[j].phrase) })
+		sort.SliceStable(matches, func(i, j int) bool {
+			if len(matches[i].phrase) != len(matches[j].phrase) {
+				return len(matches[i].phrase) > len(matches[j].phrase)
+			}
+			// Of equally long names, the one that can be acted on wins
+			// ("the window ... of the screen"); then the later one is the
+			// thing itself, the earlier one its modifier ("a real dinosaur").
+			if matches[i].c.Taskable != matches[j].c.Taskable {
+				return matches[i].c.Taskable
+			}
+			return matches[i].at > matches[j].at
+		})
 		target = matches[0].c
 		objectPhrase, objectAt = matches[0].phrase, matches[0].at
 		for _, m := range matches {
@@ -690,13 +711,18 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			if m.at >= objectAt && m.at < objectAt+len(objectPhrase) {
 				continue
 			}
+			// Only something a request can be about counts as another
+			// object; notions met on the way ("context", "rights") do not.
+			if !m.c.Taskable {
+				continue
+			}
 			distinct++
 		}
 		if len(sources) == 0 && distinct == 0 {
 			// Anything that expects a menu after an open produces "a menu":
 			// the applications button expects the applications menu.
 			for _, e := range g.Edges() {
-				if e.Relation != RelExpect || e.From == target.ID || !g.IsA(e.To, target.ID) {
+				if e.Relation != RelExpect || e.From == target.ID || (e.To != target.ID && !g.IsA(e.To, target.ID)) {
 					continue
 				}
 				for _, a := range e.MetaStrings("after") {
@@ -705,6 +731,13 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 					}
 				}
 			}
+		}
+		if debugResolve {
+			var ids []string
+			for _, m := range matches {
+				ids = append(ids, fmt.Sprintf("%s@%d[%s]", m.c.ID, m.at, m.c.Kind))
+			}
+			logf("inversion: target=%s action=%s distinct=%d sources=%v matches=%v objectAt=%d objectPhrase=%v", target.ID, actionID, distinct, sources, ids, objectAt, objectPhrase)
 		}
 		if len(sources) > 0 {
 			actOn = sources[0]

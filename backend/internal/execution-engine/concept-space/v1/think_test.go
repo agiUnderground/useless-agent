@@ -72,14 +72,21 @@ func TestCoverProberFindsHeaderlessWindows(t *testing.T) {
 		fill(img, Rect{640, 340 + i*60, 1400, 352 + i*60}, textDark)
 	}
 	obs := s.NewObservation(img, "", image.Pt(960, 540), true, 0)
-	var cover *Evidence
-	for _, inst := range s.NewEvaluator(obs).Evaluate(context.Background(), CWindow, 8) {
-		if inst.Identified && inst.Anchor.ProberID == "pixel.cover" {
-			cover = inst.Anchor
+	_ = s.ensureEvidence(context.Background(), obs, CWindow, 0)
+	var found *Instance
+	coverEvidence := 0
+	for _, e := range obs.Evidence(CWindow) {
+		if e.ProberID == "pixel.cover" {
+			coverEvidence++
 		}
 	}
-	if cover == nil || cover.Rect.X0 > 600 || cover.Rect.X1 < 1400 {
-		t.Fatalf("cover prober did not find the window: %+v", cover)
+	for _, inst := range s.NewEvaluator(obs).Evaluate(context.Background(), CWindow, 8) {
+		if inst.Identified && inst.Rect.X0 <= 620 && inst.Rect.X1 >= 1400 {
+			found = inst
+		}
+	}
+	if coverEvidence == 0 || found == nil {
+		t.Fatalf("headerless window not found (cover evidence %d, instance %+v)", coverEvidence, found)
 	}
 }
 

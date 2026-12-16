@@ -15,6 +15,42 @@ import (
 // what does the concept space say, and — when it says nothing — what may
 // be asked from outside (and trusted only as far as it checks out).
 
+// alreadySo reports whether the goal holds already: the thing to open is
+// on screen, the thing to close is not. Nothing is done then.
+func (r *Runner) alreadySo(ctx context.Context, res *Resolution, actOn string) bool {
+	switch res.ActionID {
+	case "act.open":
+		// What must exist is the named thing (the menu), not what is acted
+		// on to produce it (the button).
+		thing := res.ConceptID
+		if thing == "display" {
+			return false
+		}
+		inst := r.recognize(ctx, thing)
+		if inst == nil {
+			return false
+		}
+		if r.s.graph.HasPartTo(thing, CWindow) && !r.s.graph.IsA(thing, CWindow) {
+			// A program is open when its window is on screen, not when an
+			// icon or a menu entry stands for it.
+			if withPart := r.instanceWithPart(ctx, thing, Plan{Target: CWindow, Scope: CWindow}); withPart == nil {
+				return false
+			}
+		}
+		r.event("judge", thing, "", fmt.Sprintf("%s is on screen already (p=%.2f)", res.ConceptName, inst.Posterior))
+		return true
+	case "act.close", "act.close-all", "act.minimize-all", "act.show-desktop":
+		if res.ActionID == "act.close" && actOn != CWindow && actOn != CMenu {
+			return false
+		}
+		if inst := r.recognize(ctx, actOn); inst == nil {
+			r.event("judge", actOn, "", fmt.Sprintf("no %s on screen: nothing to %s", res.ConceptName, res.ActionName))
+			return true
+		}
+	}
+	return false
+}
+
 // realism judges whether the goal can be reached at all from the concept
 // space itself: a thing that is extinct or fictional does not exist, so
 // nothing on the desktop can show it; an impossible action is refused before
@@ -120,6 +156,7 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 			return r.cancel(ctx)
 		}
 		var targets []*Instance
+		ev := r.s.NewEvaluator(obs)
 		if res.ConceptID != "desktop" && res.ConceptID != "display" && r.s.graph.IsA(res.ConceptID, "program") {
 			// Inside one program: only its windows.
 			for _, inst := range r.s.NewEvaluator(obs).Evaluate(ctx, res.ActOn, 12) {
@@ -134,7 +171,7 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 			}
 		} else {
 			for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
-				if w.Identified && !r.looksLikeMenu(nil, w.Rect) {
+				if w.Identified && !r.looksLikeMenu(ev, w.Rect) {
 					targets = append(targets, w)
 				}
 			}
@@ -194,8 +231,9 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 	// Look once more: nothing identified as a window or menu should remain.
 	if obs := r.observe(ctx, true); obs != nil {
 		left := 0
-		for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
-			if w.Identified && !r.looksLikeMenu(nil, w.Rect) {
+		ev := r.s.NewEvaluator(obs)
+		for _, w := range ev.Evaluate(ctx, CWindow, 24) {
+			if w.Identified && !r.looksLikeMenu(ev, w.Rect) {
 				left++
 			}
 		}
