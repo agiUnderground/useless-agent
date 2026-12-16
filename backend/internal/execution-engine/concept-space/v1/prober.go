@@ -26,6 +26,8 @@ type Evidence struct {
 	Details   map[string]any `json:"details,omitempty"`
 	LatencyMs float64        `json:"latencyMs"`
 	At        time.Time      `json:"at"`
+
+	gated, gateChecked bool // lies on the remembered desktop (decided once)
 }
 
 // DetailString returns a string detail ("" when absent or not a string).
@@ -182,6 +184,7 @@ type Observation struct {
 	DiffRef        *Observation // frame that diff probers compare against (defaults to prev)
 
 	prev        *Observation
+	space       *Space // the space this frame belongs to (its desktop image gates evidence)
 	mu          sync.Mutex
 	evidence    map[string][]*Evidence
 	runs        []ProberRun
@@ -217,6 +220,16 @@ func NewObservation(id int64, img image.Image, prev *Observation) *Observation {
 	}
 }
 
+// Rerun lets the probers whose id has the prefix run again on this
+// observation (a look over a wider area after a focused one found nothing).
+func (o *Observation) Rerun(prefix string) {
+	for k := range o.ran {
+		if strings.HasPrefix(k, prefix+"|") {
+			delete(o.ran, k)
+		}
+	}
+}
+
 // Prev returns the frame that diff-based probers compare against: the
 // explicit reference when set (e.g. the frame before an action), else the
 // previous observation.
@@ -241,7 +254,53 @@ func (o *Observation) Add(e *Evidence) *Evidence {
 }
 
 // Evidence returns the evidence collected for a concept.
+// Evidence returns the evidence of a concept — without what lies on the
+// remembered desktop: the desktop is the whole screen but the panels and
+// what covers it, whatever its colors, entropy or pattern (a wallpaper is
+// desktop as much as a flat color), and a candidate whose pixels are the
+// desktop image at that place is texture, not a thing. Only cells the
+// engine has actually seen as desktop count; where it has not, nothing is
+// dropped. Decided once per evidence.
 func (o *Observation) Evidence(conceptID string) []*Evidence {
+	all := o.evidence[conceptID]
+	if o.space != nil && !backgroundGateExempt[conceptID] && o.space.AnyBackgroundKnown() {
+		out := all[:0]
+		for _, e := range all {
+			if !e.gateChecked {
+				e.gateChecked, e.gated = true, o.onBackground(conceptID, e)
+			}
+			if !e.gated {
+				out = append(out, e)
+			}
+		}
+		o.evidence[conceptID] = out
+		return append([]*Evidence(nil), out...)
+	}
+	return append([]*Evidence(nil), all...)
+}
+
+// onBackground reports whether an evidence lies on the empty desktop.
+func (o *Observation) onBackground(conceptID string, e *Evidence) bool {
+	if conceptID == CPanel && !e.DetailBool("partial") && e.Rect.W() >= o.W/2 {
+		return false // the panel is where the desktop ends, not on it
+	}
+	known, hits := 0, 0
+	for gy := 0; gy < 3; gy++ {
+		for gx := 0; gx < 4; gx++ {
+			x := min(o.W-1, max(0, e.Rect.X0+(2*gx+1)*max(1, e.Rect.W())/8))
+			y := min(o.H-1, max(0, e.Rect.Y0+(2*gy+1)*max(1, e.Rect.H())/6))
+			if f, ok := o.space.backgroundAt(x, y); ok {
+				known++
+				if dist(o.Pix[y*o.W+x], f) <= bgTolerance {
+					hits++
+				}
+			}
+		}
+	}
+	return known >= 6 && hits*10 >= known*9
+}
+
+func (o *Observation) evidenceAll(conceptID string) []*Evidence {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]*Evidence(nil), o.evidence[conceptID]...)

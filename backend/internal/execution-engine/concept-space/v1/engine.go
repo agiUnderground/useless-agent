@@ -505,6 +505,14 @@ func (r *Runner) Run(ctx context.Context) error {
 		return r.cancel(ctx)
 	}
 	r.unlockIfLocked(ctx)
+	// What the ways need on screen is brought there first: a folder is made
+	// inside the file manager, so with no file manager on screen it is opened
+	// (by the program's own command, the way that needs nothing on screen).
+	if r.openRequirements(ctx, plans, res, actOn) {
+		if obs := r.observe(ctx, true); obs == nil && ctx.Err() != nil {
+			return r.cancel(ctx)
+		}
+	}
 	// The engine does not give up after one pass: the ways are tried in
 	// order, and when none worked the screen is put back in order and they
 	// are tried again (a second look reads what the first missed), for up
@@ -881,6 +889,49 @@ func (r *Runner) learnPatterns(res *Resolution, plan Plan, inst, rep *Instance, 
 // usablePlans filters the ways that can be tried now: a way that needs a
 // concept on screen is dropped (with an event) while that concept is absent,
 // and so is a way that needs knowledge the engine does not have (a command).
+// openRequirements opens what the ways need and what is not on screen: for
+// every requirement that the concept space knows a program command for, the
+// program is started and looked for. It reports whether anything was opened.
+func (r *Runner) openRequirements(ctx context.Context, plans []Plan, res *Resolution, actOn string) bool {
+	opened, tried := false, map[string]bool{}
+	for _, p := range plans {
+		req := p.Requires
+		if req == "" || tried[req] || req == res.ConceptID || req == actOn || r.onScreen(req) || len(r.s.Plans("act.open", req)) == 0 {
+			continue
+		}
+		tried[req] = true
+		c, ok := r.s.graph.Get(req)
+		if !ok {
+			continue
+		}
+		cands := r.commandsFor(&Resolution{ConceptID: req, ActOn: req, ActionID: "act.open", ConceptName: c.Name}, Plan{Command: true})
+		if len(cands) == 0 {
+			continue
+		}
+		r.event("plan", res.ConceptID, "", fmt.Sprintf("%s is needed first and not on screen: starting it (%s)", c.Name, cands[0]))
+		r.subtask(2, fmt.Sprintf("Open the %s (needed to %s)", strings.ToLower(c.Name), res.ActionName), true, nil)
+		if r.deps.Actuator == nil {
+			return false
+		}
+		if err := r.deps.Actuator.Run(ctx, cands[0]); err != nil {
+			r.event("plan", req, "", fmt.Sprintf("could not start %s: %v", c.Name, err))
+			continue
+		}
+		for i := 0; i < 6 && !r.onScreen(req); i++ { // a program takes a moment to show its window
+			sleepCtx(ctx, 500*time.Millisecond)
+			if ctx.Err() != nil {
+				return opened
+			}
+			r.observe(ctx, false)
+		}
+		if r.onScreen(req) {
+			opened = true
+			r.event("met", req, "", fmt.Sprintf("the %s is on screen now", strings.ToLower(c.Name)))
+		}
+	}
+	return opened
+}
+
 func (r *Runner) usablePlans(all []Plan, res *Resolution, actOn string) []Plan {
 	var out []Plan
 	for _, p := range all {
@@ -1743,162 +1794,179 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 		}
 		obs.Hint = hint
 		ev := r.s.NewEvaluator(obs)
-		for _, e := range pending {
-			if e.ConceptID == "change" {
-				if frameChanged(obs) {
-					e.Status = "met"
-					e.ActualMs = time.Since(actStart).Milliseconds()
-					e.Posterior = 1
-					r.event("met", e.ConceptID, "", "screen changed", e.MinMs, e.MaxMs, e.ActualMs)
+		for pass := 0; pass < 2; pass++ {
+			if pass == 1 {
+				// The places the thing was looked for were a focus, not a
+				// limit: when nothing turned up there, the whole screen is
+				// looked at once more (the thing may open somewhere else).
+				if hint.Empty() || len(pendingExpectations(exps)) == 0 {
+					break
 				}
-				continue
-			}
-			if e.Relation == "cursor-on-acted" {
-				// Moving: the cursor itself must now be on the target.
-				if obs.HasCursor && inst.Rect.ContainsPoint(obs.CursorX, obs.CursorY) {
-					e.Status = "met"
-					e.ActualMs = time.Since(actStart).Milliseconds()
-					e.Posterior = 1
-					e.Rect = Rect{X0: obs.CursorX - 8, Y0: obs.CursorY - 8, X1: obs.CursorX + 8, Y1: obs.CursorY + 8}
-					r.event("met", e.ConceptID, "", fmt.Sprintf("cursor at (%d,%d)", obs.CursorX, obs.CursorY), e.MinMs, e.MaxMs, e.ActualMs)
+				obs.Hint = Rect{}
+				for _, pid := range []string{"pixel.menu", "pixel.popup", "pixel.frame", "pixel.cover", "pixel.regions"} {
+					obs.Rerun(pid)
 				}
-				continue
+				ev = r.s.NewEvaluator(obs)
+				pending = pendingExpectations(exps)
+				r.event("explore", "", "", "not seen where it was expected: looking over the whole screen")
 			}
-			if e.Relation == "on-target" {
-				// The value (a color) is observed on the thing that was set.
-				for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+			for _, e := range pending {
+				if e.ConceptID == "change" {
+					if frameChanged(obs) {
+						e.Status = "met"
+						e.ActualMs = time.Since(actStart).Milliseconds()
+						e.Posterior = 1
+						r.event("met", e.ConceptID, "", "screen changed", e.MinMs, e.MaxMs, e.ActualMs)
+					}
+					continue
+				}
+				if e.Relation == "cursor-on-acted" {
+					// Moving: the cursor itself must now be on the target.
+					if obs.HasCursor && inst.Rect.ContainsPoint(obs.CursorX, obs.CursorY) {
+						e.Status = "met"
+						e.ActualMs = time.Since(actStart).Milliseconds()
+						e.Posterior = 1
+						e.Rect = Rect{X0: obs.CursorX - 8, Y0: obs.CursorY - 8, X1: obs.CursorX + 8, Y1: obs.CursorY + 8}
+						r.event("met", e.ConceptID, "", fmt.Sprintf("cursor at (%d,%d)", obs.CursorX, obs.CursorY), e.MinMs, e.MaxMs, e.ActualMs)
+					}
+					continue
+				}
+				if e.Relation == "on-target" {
+					// The value (a color) is observed on the thing that was set.
+					for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+						if !cand.Identified {
+							continue
+						}
+						if cand.Rect.Overlaps(inst.Rect) || inst.Rect.ContainmentOf(cand.Rect) >= 0.5 || cand.Rect.ContainmentOf(inst.Rect) >= 0.5 {
+							e.Status = "met"
+							e.ActualMs = time.Since(actStart).Milliseconds()
+							e.Posterior = round(cand.Posterior, 3)
+							e.Rect = cand.Rect
+							r.ep.Chain = append(r.ep.Chain, cand.Chain...)
+							r.event("met", e.ConceptID, "", fmt.Sprintf("%s observed on the %s (p=%.2f)", e.ConceptName, res.ConceptName, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
+							break
+						}
+					}
+					continue
+				}
+				if e.Relation == "fills-screen" {
+					// A window that covers (almost) the whole screen is a
+					// maximized one; a window of the desktop's color that merely
+					// changed does not count, nor does the desktop itself.
+					screen := obsRectSize(r)
+					for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+						if !cand.Identified || r.looksLikeMenu(ev, cand.Rect) {
+							continue
+						}
+						if cand.Rect.Area() >= screen.Area()*85/100 && cand.Rect.W() >= screen.W()*95/100 && cand.Rect.H() >= screen.H()*85/100 {
+							e.Status = "met"
+							e.ActualMs = time.Since(actStart).Milliseconds()
+							e.Posterior = round(cand.Posterior, 3)
+							e.Rect = cand.Rect
+							r.ep.Chain = append(r.ep.Chain, cand.Chain...)
+							r.event("met", e.ConceptID, "", fmt.Sprintf("%s fills the screen at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
+							break
+						}
+					}
+					continue
+				}
+				if e.Relation == "at-rect" {
+					// The window now is where it was moved to.
+					for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+						if !cand.Identified {
+							continue
+						}
+						if cand.Rect.IoU(e.Rect) >= 0.35 || (abs64(cand.Rect.X0-e.Rect.X0) <= 40 && abs64(cand.Rect.Y0-e.Rect.Y0) <= 40) {
+							e.Status = "met"
+							e.ActualMs = time.Since(actStart).Milliseconds()
+							e.Posterior = round(cand.Posterior, 3)
+							e.Rect = cand.Rect
+							r.ep.Chain = append(r.ep.Chain, cand.Chain...)
+							r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
+							break
+						}
+					}
+					continue
+				}
+				if e.Gone {
+					// The concept must have disappeared: nothing identified there
+					// any more (static probers only: a change is not a menu) and
+					// the pixels of the acted instance must have changed.
+					obs.StaticOnly = true
+					still := false
+					for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+						if cand.Identified && cand.Rect.IoU(inst.Rect) >= 0.3 {
+							still = true
+						}
+					}
+					obs.StaticOnly = false
+					elapsed := time.Since(actStart)
+					// The concept was identified before the action (the instance was
+					// acted on) and is not identified any more: it is gone. Pixel
+					// change is not required — a window of the desktop's color
+					// barely changes the pixels when it closes.
+					if !still && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
+						e.Status = "met"
+						e.ActualMs = elapsed.Milliseconds()
+						e.Rect = inst.Rect
+						r.event("met", e.ConceptID, "", e.ConceptName+" gone", e.MinMs, e.MaxMs, e.ActualMs)
+					}
+					continue
+				}
+				candidates := ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors)
+				// What a way brings on screen (a program's window, a run dialog)
+				// is new: windows that existed before the action do not count.
+				// What an action brings on screen is new: a window it opened, a menu
+				// it popped up. Structures that were there before (a tray that
+				// happens to look like a menu) do not confirm anything.
+				fresh := (r.s.graph.IsA(e.ConceptID, CWindow) || r.s.graph.IsA(e.ConceptID, CMenu)) && !e.Gone
+				if fresh && e.Polls < 2 {
+					var desc []string
+					for _, c := range candidates {
+						desc = append(desc, fmt.Sprintf("%+v p=%.2f id=%v menu=%v before=%v", c.Rect, c.Posterior, c.Identified, r.looksLikeMenu(ev, c.Rect), r.existedBefore(c.Rect)))
+					}
+					logf("verify window: %d candidates %s", len(candidates), strings.Join(desc, " | "))
+				}
+				for _, cand := range candidates {
 					if !cand.Identified {
 						continue
 					}
-					if cand.Rect.Overlaps(inst.Rect) || inst.Rect.ContainmentOf(cand.Rect) >= 0.5 || cand.Rect.ContainmentOf(inst.Rect) >= 0.5 {
-						e.Status = "met"
-						e.ActualMs = time.Since(actStart).Milliseconds()
-						e.Posterior = round(cand.Posterior, 3)
-						e.Rect = cand.Rect
-						r.ep.Chain = append(r.ep.Chain, cand.Chain...)
-						r.event("met", e.ConceptID, "", fmt.Sprintf("%s observed on the %s (p=%.2f)", e.ConceptName, res.ConceptName, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
-						break
-					}
-				}
-				continue
-			}
-			if e.Relation == "fills-screen" {
-				// A window that covers (almost) the whole screen is a
-				// maximized one; a window of the desktop's color that merely
-				// changed does not count, nor does the desktop itself.
-				screen := obsRectSize(r)
-				for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
-					if !cand.Identified || r.looksLikeMenu(ev, cand.Rect) {
+					if e.Relation != "" && spatialConf(e.Relation, cand.Rect, inst.Rect) < 0.5 {
 						continue
 					}
-					if cand.Rect.Area() >= screen.Area()*85/100 && cand.Rect.W() >= screen.W()*95/100 && cand.Rect.H() >= screen.H()*85/100 {
-						e.Status = "met"
-						e.ActualMs = time.Since(actStart).Milliseconds()
-						e.Posterior = round(cand.Posterior, 3)
-						e.Rect = cand.Rect
-						r.ep.Chain = append(r.ep.Chain, cand.Chain...)
-						r.event("met", e.ConceptID, "", fmt.Sprintf("%s fills the screen at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
-						break
-					}
-				}
-				continue
-			}
-			if e.Relation == "at-rect" {
-				// The window now is where it was moved to.
-				for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
-					if !cand.Identified {
+					if fresh && r.existedBefore(cand.Rect) {
 						continue
 					}
-					if cand.Rect.IoU(e.Rect) >= 0.35 || (abs64(cand.Rect.X0-e.Rect.X0) <= 40 && abs64(cand.Rect.Y0-e.Rect.Y0) <= 40) {
-						e.Status = "met"
-						e.ActualMs = time.Since(actStart).Milliseconds()
-						e.Posterior = round(cand.Posterior, 3)
-						e.Rect = cand.Rect
-						r.ep.Chain = append(r.ep.Chain, cand.Chain...)
-						r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
-						break
+					if fresh && r.s.graph.IsA(e.ConceptID, CWindow) && !r.s.graph.IsA(e.ConceptID, CMenu) && r.looksLikeMenu(ev, cand.Rect) {
+						continue // a submenu that opened is not the program's window
 					}
-				}
-				continue
-			}
-			if e.Gone {
-				// The concept must have disappeared: nothing identified there
-				// any more (static probers only: a change is not a menu) and
-				// the pixels of the acted instance must have changed.
-				obs.StaticOnly = true
-				still := false
-				for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
-					if cand.Identified && cand.Rect.IoU(inst.Rect) >= 0.3 {
-						still = true
-					}
-				}
-				obs.StaticOnly = false
-				elapsed := time.Since(actStart)
-				// The concept was identified before the action (the instance was
-				// acted on) and is not identified any more: it is gone. Pixel
-				// change is not required — a window of the desktop's color
-				// barely changes the pixels when it closes.
-				if !still && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
 					e.Status = "met"
-					e.ActualMs = elapsed.Milliseconds()
-					e.Rect = inst.Rect
-					r.event("met", e.ConceptID, "", e.ConceptName+" gone", e.MinMs, e.MaxMs, e.ActualMs)
-				}
-				continue
-			}
-			candidates := ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors)
-			// What a way brings on screen (a program's window, a run dialog)
-			// is new: windows that existed before the action do not count.
-			// What an action brings on screen is new: a window it opened, a menu
-			// it popped up. Structures that were there before (a tray that
-			// happens to look like a menu) do not confirm anything.
-			fresh := (r.s.graph.IsA(e.ConceptID, CWindow) || r.s.graph.IsA(e.ConceptID, CMenu)) && !e.Gone
-			if fresh && e.Polls < 2 {
-				var desc []string
-				for _, c := range candidates {
-					desc = append(desc, fmt.Sprintf("%+v p=%.2f id=%v menu=%v before=%v", c.Rect, c.Posterior, c.Identified, r.looksLikeMenu(ev, c.Rect), r.existedBefore(c.Rect)))
-				}
-				logf("verify window: %d candidates %s", len(candidates), strings.Join(desc, " | "))
-			}
-			for _, cand := range candidates {
-				if !cand.Identified {
-					continue
-				}
-				if e.Relation != "" && spatialConf(e.Relation, cand.Rect, inst.Rect) < 0.5 {
-					continue
-				}
-				if fresh && r.existedBefore(cand.Rect) {
-					continue
-				}
-				if fresh && r.s.graph.IsA(e.ConceptID, CWindow) && !r.s.graph.IsA(e.ConceptID, CMenu) && r.looksLikeMenu(ev, cand.Rect) {
-					continue // a submenu that opened is not the program's window
-				}
-				e.Status = "met"
-				e.ActualMs = time.Since(actStart).Milliseconds()
-				e.Posterior = round(cand.Posterior, 3)
-				e.Rect = cand.Rect
-				// How much probing confirmed it (the sequential test of
-				// whichever prober saw it, on any candidate).
-				for _, other := range candidates {
-					for _, item := range other.Chain {
-						for _, evd := range item.Evidence {
-							if tv, ok := evd.Details["test"].(TestView); ok {
-								tvCopy := tv
-								e.Test = &tvCopy
+					e.ActualMs = time.Since(actStart).Milliseconds()
+					e.Posterior = round(cand.Posterior, 3)
+					e.Rect = cand.Rect
+					// How much probing confirmed it (the sequential test of
+					// whichever prober saw it, on any candidate).
+					for _, other := range candidates {
+						for _, item := range other.Chain {
+							for _, evd := range item.Evidence {
+								if tv, ok := evd.Details["test"].(TestView); ok {
+									tvCopy := tv
+									e.Test = &tvCopy
+								}
 							}
 						}
 					}
+					r.ep.Chain = append(r.ep.Chain, cand.Chain...)
+					r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
+					break
 				}
-				r.ep.Chain = append(r.ep.Chain, cand.Chain...)
-				r.event("met", e.ConceptID, "", fmt.Sprintf("%s at (%d,%d) p=%.2f", e.ConceptName, cand.Rect.X0, cand.Rect.Y0, cand.Posterior), e.MinMs, e.MaxMs, e.ActualMs)
-				break
 			}
+			for _, e := range pending {
+				e.Polls++
+			}
+			r.ep.Frame = infoOf(obs)
+			r.emit(false)
 		}
-		for _, e := range pending {
-			e.Polls++
-		}
-		r.ep.Frame = infoOf(obs)
-		r.emit(false)
 	}
 }
 

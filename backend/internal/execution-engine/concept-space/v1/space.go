@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"useless-agent/internal/config"
@@ -55,12 +56,13 @@ type Space struct {
 	// The desktop image as it was when nothing covered it (every bgStride
 	// pixels): what "the desktop" looks like at each place when it is a
 	// wallpaper and has no single color.
-	bgVal     []rgb
-	bgKnown   []bool
-	bgW, bgH  int
-	bgPrev    []rgb   // each cell's value in the previous frame (prevAt > 0: valid)
-	bgPrevAt  []int64 // unix ms of that previous frame; 0 when none
-	bgChanged []int64 // since when a known cell has been different
+	bgVal      []rgb
+	bgKnown    []bool
+	bgW, bgH   int
+	bgPrev     []rgb       // each cell's value in the previous frame (prevAt > 0: valid)
+	bgPrevAt   []int64     // unix ms of that previous frame; 0 when none
+	bgChanged  []int64     // since when a known cell has been different
+	bgAnyKnown atomic.Bool // some cell is known (read without the space's lock)
 
 	current  *Episode
 	episodes []EpisodeRecord
@@ -272,6 +274,7 @@ func (s *Space) NewObservation(img image.Image, windows string, cursor image.Poi
 		prev = s.frames[n-1]
 	}
 	obs := NewObservation(s.frameSeq, img, prev)
+	obs.space = s
 	obs.Windows = windows
 	obs.CursorX, obs.CursorY, obs.HasCursor = cursor.X, cursor.Y, hasCursor
 	obs.CaptureLatency = latency
@@ -437,6 +440,18 @@ func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope
 	obs.CompleteRun(latency, len(evs), px.Reads())
 	s.recordRun(p.ID(), scope.ConceptID, latency, len(evs))
 	return nil
+}
+
+// backgroundGateExempt are the concepts that are the desktop itself or lie
+// on it without covering it (the cursor).
+var backgroundGateExempt = map[string]bool{"background": true, "desktop": true, "de.lock-screen": true, "desktop.cursor": true}
+
+// frameWidth is the width of the last frame (1920 when there was none).
+func (s *Space) frameWidth() int {
+	if f := s.LatestFrame(); f != nil && f.W > 0 {
+		return f.W
+	}
+	return 1920
 }
 
 func scoreKey(prober, concept, source string) string { return prober + "|" + concept + "|" + source }
@@ -777,14 +792,33 @@ func (s *Space) learnBackground(obs *Observation) {
 	if len(s.bgVal) != gw*gh { // first time, or the screen changed size
 		s.bgVal, s.bgKnown, s.bgPrev, s.bgPrevAt, s.bgChanged = make([]rgb, gw*gh), make([]bool, gw*gh), make([]rgb, gw*gh), make([]int64, gw*gh), make([]int64, gw*gh)
 		s.bgW, s.bgH = gw, gh
+		s.bgAnyKnown.Store(false)
 	}
 	now, nowMs := time.Now(), time.Now().UnixMilli()
 	for i := range s.bgVal {
 		x, y := (i%gw)*bgStride+bgStride/2, (i/gw)*bgStride+bgStride/2
 		blocked := false
 		for _, cid := range []string{CWindow, CMenu, "desktop.dialog"} {
-			for _, e := range obs.Evidence(cid) {
+			for _, e := range obs.evidenceAll(cid) { // not Evidence(): its gate would lock the space we hold
 				if e.Rect.ContainsPoint(x, y) {
+					blocked = true
+					break
+				}
+			}
+		}
+		// A full-width panel is a thing too (the partial strips a wallpaper
+		// produces are not: they are desktop and must be learned as such).
+		for _, e := range obs.evidenceAll(CPanel) {
+			if !e.DetailBool("partial") && e.Rect.W() >= obs.W/2 && e.Rect.ContainsPoint(x, y) {
+				blocked = true
+				break
+			}
+		}
+		// So is a desktop icon whose label was read as a name (Trash, Home):
+		// it sits on the desktop but it is a thing one can act on.
+		for _, cid := range []string{"desktop.launcher", "desktop.icon"} {
+			for _, e := range obs.evidenceAll(cid) {
+				if e.DetailBool("named") && e.Rect.ContainsPoint(x, y) {
 					blocked = true
 					break
 				}
@@ -798,6 +832,7 @@ func (s *Space) learnBackground(obs *Observation) {
 		if !s.bgKnown[i] {
 			if s.bgPrevAt[i] > 0 && nowMs-s.bgPrevAt[i] < 5000 && dist(s.bgPrev[i], c) <= bgTolerance {
 				s.bgVal[i], s.bgKnown[i] = c, true
+				s.bgAnyKnown.Store(true)
 			}
 			s.bgPrev[i], s.bgPrevAt[i] = c, nowMs
 			continue
@@ -814,11 +849,8 @@ func (s *Space) learnBackground(obs *Observation) {
 }
 
 // AnyBackgroundKnown reports whether the desktop image is remembered at all.
-func (s *Space) AnyBackgroundKnown() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.anyBackgroundKnown()
-}
+// Lock-free: evidence is read while the space is locked elsewhere.
+func (s *Space) AnyBackgroundKnown() bool { return s.bgAnyKnown.Load() }
 
 func (s *Space) anyBackgroundKnown() bool {
 	for _, k := range s.bgKnown {
@@ -831,8 +863,7 @@ func (s *Space) anyBackgroundKnown() bool {
 
 // backgroundAt is the remembered desktop image at a screen position.
 func (s *Space) backgroundAt(x, y int) (rgb, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	// No lock on purpose: evidence is gated while the space is locked elsewhere.
 	if len(s.bgVal) == 0 || s.bgW == 0 {
 		return rgb{}, false
 	}
