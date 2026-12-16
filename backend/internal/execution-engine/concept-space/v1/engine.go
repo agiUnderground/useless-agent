@@ -504,6 +504,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if obs := r.observe(ctx, true); obs == nil && ctx.Err() != nil {
 		return r.cancel(ctx)
 	}
+	r.unlockIfLocked(ctx)
 	// The engine does not give up after one pass: the ways are tried in
 	// order, and when none worked the screen is put back in order and they
 	// are tried again (a second look reads what the first missed), for up
@@ -524,6 +525,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if obs := r.observe(ctx, true); obs == nil && ctx.Err() != nil {
 				return r.cancel(ctx)
 			}
+			r.unlockIfLocked(ctx)
 		}
 		attempt := 0
 		for pi, plan := range r.usablePlans(plans, res, actOn) {
@@ -1483,14 +1485,20 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	} else {
 		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s at (%d,%d)", plan.Goal, plan.Primitive, cx, cy))
 	}
-	if actErr == nil && plan.Params["thenType"] == "name" {
-		// A control that opens a name field (New Folder): the name goes in.
-		name, _ := res.Params["name"].(string)
-		if name == "" {
-			name = "New Folder"
+	if actErr == nil && (plan.Params["thenType"] == "name" || plan.Params["thenType"] == "password") {
+		// A control that opens a name field (New Folder): the name goes in. A
+		// lock screen: the desktop's password, if it has one, then confirm.
+		text, _ := res.Params["name"].(string)
+		if plan.Params["thenType"] == "password" {
+			text = desktopPassword()
+		} else if text == "" {
+			text = "New Folder"
 		}
 		sleepCtx(ctx, 350*time.Millisecond)
-		if actErr = r.deps.Actuator.TypeText(ctx, name); actErr == nil {
+		if text != "" {
+			actErr = r.deps.Actuator.TypeText(ctx, text)
+		}
+		if actErr == nil {
 			actErr = r.deps.Actuator.TapKey(ctx, "enter", nil)
 		}
 	}
@@ -1962,6 +1970,49 @@ func (r *Runner) resetScreen(ctx context.Context) {
 		_ = r.deps.Actuator.MoveTo(ctx, screen.X1-4, screen.Y1-4)
 	}
 	r.event("explore", "", "", "screen reset: menus dismissed, cursor moved aside")
+}
+
+// desktopPassword is the password of the desktop's account, when it has one
+// (DESKTOP_PASSWORD): what a lock screen takes.
+func desktopPassword() string { return strings.TrimSpace(os.Getenv("DESKTOP_PASSWORD")) }
+
+// unlockIfLocked gets past a lock screen before anything else is tried: it
+// covers the desktop, so nothing can be found or reached under it. The lock
+// screen is clicked (the password field takes focus), the password is typed
+// when the desktop has one, confirmed; a second look tells whether it opened.
+func (r *Runner) unlockIfLocked(ctx context.Context) {
+	if !r.onScreen("de.lock-screen") {
+		return
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		screen := obsRectSize(r)
+		x, y := screen.X0+screen.W()/2, screen.Y0+screen.H()*2/3 // where greeters put the field
+		for _, f := range r.s.LatestFrame().Evidence("desktop.text-field") {
+			x, y = f.Rect.X0+f.Rect.W()/2, f.Rect.Y0+f.Rect.H()/2
+			break
+		}
+		r.event("explore", "de.lock-screen", "", fmt.Sprintf("the screen is locked: opening it (attempt %d)", attempt+1))
+		if r.deps.Actuator != nil {
+			_ = r.deps.Actuator.Click(ctx, x, y)
+			sleepCtx(ctx, 600*time.Millisecond)
+			if pw := desktopPassword(); pw != "" {
+				_ = r.deps.Actuator.TypeText(ctx, pw)
+			}
+			_ = r.deps.Actuator.TapKey(ctx, "enter", nil)
+		}
+		sleepCtx(ctx, 1500*time.Millisecond)
+		r.observe(ctx, true)
+		if ctx.Err() != nil {
+			return
+		}
+		if !r.onScreen("de.lock-screen") {
+			r.event("explore", "de.lock-screen", "", "the lock screen is gone")
+			return
+		}
+	}
 }
 
 // expectedArea returns the screen area where a concept expected in the given

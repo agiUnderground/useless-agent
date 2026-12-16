@@ -958,7 +958,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     window.open(url, 'useless-agent-execution-engine', 'width=1500,height=1000');
                   }}
                 >
-                  ⧉ pop out
+                  <span aria-hidden="true">⧉</span>
                 </button>
                 {followLive && sortedTasks.length > 0 && <span className="execution-live-pill">● LIVE</span>}
                 {queuedCount > 0 && (

@@ -52,6 +52,15 @@ type Space struct {
 	frameSeq int64
 	sentinel *Sentinel
 
+	// The desktop image as it was when nothing covered it (every bgStride
+	// pixels): what "the desktop" looks like at each place when it is a
+	// wallpaper and has no single color.
+	bgFrame   []rgb
+	bgW, bgH  int
+	bgPrev    []rgb
+	bgPrevAt  time.Time
+	bgChanged []int64
+
 	current  *Episode
 	episodes []EpisodeRecord
 }
@@ -383,6 +392,29 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 	return nil
 }
 
+// ensureProber runs one prober for every evidence of a concept (the panel's
+// items), without the fan-out that looking for the concept itself would do.
+func (s *Space) ensureProber(ctx context.Context, obs *Observation, proberID, conceptID, of string) error {
+	p := s.registry.Get(proberID)
+	if p == nil {
+		return nil
+	}
+	if err := s.ensureEvidence(ctx, obs, of, 0); err != nil {
+		return err
+	}
+	for _, anchor := range obs.Evidence(of) {
+		key := p.ID() + "|" + anchor.ID
+		if obs.Ran(key) {
+			continue
+		}
+		obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: conceptID, Scope: anchor.ID, At: time.Now()})
+		if err := s.runProber(ctx, p, obs, Scope{ConceptID: conceptID, Rect: anchor.Rect, Anchor: anchor}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // runProber executes one prober with an instrumented pixel reader and
 // records its evidence, latency, hits and pixel reads.
 func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope Scope) error {
@@ -551,6 +583,12 @@ func (s *Space) ObserveEnv(obs *Observation) {
 		}
 		s.statDirty["desktop.color"] = true
 	}
+	s.learnBackground(obs)
+	for _, de := range []string{"kde", "xfce", "gnome", "mate", "cinnamon"} {
+		if len(obs.Evidence(de)) > 0 {
+			s.graph.SetDE(de)
+		}
+	}
 	// Panel positions.
 	positions := map[string]bool{"top": false, "bottom": false, "left": false, "right": false}
 	for _, e := range obs.Evidence("desktop.panel") {
@@ -712,6 +750,84 @@ func sanitizeName(s string) string {
 
 // packColor packs a color into one integer (stored as a statistic).
 func packColor(c rgb) int { return int(c.R)<<16 | int(c.G)<<8 | int(c.B) }
+
+const (
+	bgStride    = 8  // one remembered pixel per 8×8 of screen
+	bgTolerance = 28 // how far from the remembered image a desktop pixel may be
+)
+
+// learnBackground keeps the desktop image itself. A wallpaper has no single
+// color, so the desktop's color cannot tell a window from it; the pixels the
+// desktop had at each place can. The image is taken from two consecutive
+// still screens (the desktop is at its emptiest before anything is done); a
+// cell that has been different for ten minutes becomes desktop itself (a
+// changed wallpaper, or something that was open at the start). Nothing is
+// learned while the screen is locked: that is not the desktop.
+func (s *Space) learnBackground(obs *Observation) {
+	if _, ok := s.envStats["desktop.color"]; ok && len(s.bgFrame) == 0 {
+		return // a flat desktop: its color is enough
+	}
+	if len(obs.Evidence("de.lock-screen")) > 0 {
+		s.bgPrev = nil
+		return
+	}
+	gw, gh := (obs.W+bgStride-1)/bgStride, (obs.H+bgStride-1)/bgStride
+	cur := make([]rgb, gw*gh)
+	for gy := 0; gy < gh; gy++ {
+		for gx := 0; gx < gw; gx++ {
+			cur[gy*gw+gx] = obs.Pix[min(obs.H-1, gy*bgStride+bgStride/2)*obs.W+min(obs.W-1, gx*bgStride+bgStride/2)]
+		}
+	}
+	now := time.Now()
+	if len(s.bgFrame) == 0 {
+		if len(s.bgPrev) == len(cur) && now.Sub(s.bgPrevAt) < 5*time.Second && agree(s.bgPrev, cur) >= 0.985 {
+			s.bgFrame, s.bgW, s.bgH = cur, gw, gh
+			s.bgChanged = make([]int64, len(cur))
+		}
+		s.bgPrev, s.bgPrevAt = cur, now
+		return
+	}
+	if len(s.bgFrame) != len(cur) { // the screen changed size: start over
+		s.bgFrame, s.bgPrev, s.bgPrevAt = nil, cur, now
+		return
+	}
+	for i, c := range cur {
+		if dist(c, s.bgFrame[i]) <= bgTolerance {
+			s.bgChanged[i] = 0
+			continue
+		}
+		if s.bgChanged[i] == 0 {
+			s.bgChanged[i] = now.Unix()
+		} else if now.Unix()-s.bgChanged[i] > 600 {
+			s.bgFrame[i] = c
+			s.bgChanged[i] = 0
+		}
+	}
+}
+
+func agree(a, b []rgb) float64 {
+	same := 0
+	for i := range a {
+		if dist(a[i], b[i]) <= bgTolerance {
+			same++
+		}
+	}
+	return float64(same) / float64(len(a))
+}
+
+// backgroundAt is the remembered desktop image at a screen position.
+func (s *Space) backgroundAt(x, y int) (rgb, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.bgFrame) == 0 || s.bgW == 0 {
+		return rgb{}, false
+	}
+	i := (y/bgStride)*s.bgW + x/bgStride
+	if i < 0 || i >= len(s.bgFrame) {
+		return rgb{}, false
+	}
+	return s.bgFrame[i], true
+}
 
 // DesktopColor is the remembered color of an empty desktop.
 func (s *Space) DesktopColor() (rgb, bool) {

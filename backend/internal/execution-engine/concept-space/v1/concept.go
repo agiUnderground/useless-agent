@@ -15,6 +15,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Relation types used on graph edges.
@@ -277,6 +278,7 @@ type Graph struct {
 	edges    []*Edge
 	out      map[string][]*Edge
 	in       map[string][]*Edge
+	de       atomic.Value // the desktop environment last seen on screen ("kde", "xfce")
 }
 
 // NewGraph creates an empty concept graph.
@@ -379,33 +381,60 @@ func (g *Graph) EdgeByID(id string) (*Edge, bool) {
 }
 
 // Out returns outgoing edges of a concept, optionally filtered by relation.
-func (g *Graph) Out(id, relation string) []*Edge {
-	all := g.out[id]
-	if relation == "" {
-		return all
-	}
+func (g *Graph) Out(id, relation string) []*Edge { return g.filter(g.out[id], relation) }
+
+// In returns incoming edges of a concept, optionally filtered by relation.
+func (g *Graph) In(id, relation string) []*Edge { return g.filter(g.in[id], relation) }
+
+func (g *Graph) filter(all []*Edge, relation string) []*Edge {
 	var out []*Edge
 	for _, e := range all {
-		if e.Relation == relation {
-			out = append(out, e)
+		if relation != "" && e.Relation != relation {
+			continue
 		}
+		if !g.applies(e) {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
 }
 
-// In returns incoming edges of a concept, optionally filtered by relation.
-func (g *Graph) In(id, relation string) []*Edge {
-	all := g.in[id]
-	if relation == "" {
-		return all
+// SetDE names the desktop environment the screen belongs to. An edge tagged
+// with Meta "de" (a name, or a list of names) holds only in those
+// environments; an untagged one holds everywhere. One concept then carries
+// the probabilities of every environment — the panel is at the top on Xfce
+// and at the bottom on Plasma — instead of a concept per environment.
+func (g *Graph) SetDE(de string) {
+	if de != "" && g.DE() != de {
+		g.de.Store(de)
 	}
-	var out []*Edge
-	for _, e := range all {
-		if e.Relation == relation {
-			out = append(out, e)
+}
+
+// DE is the desktop environment last seen, "" when none is known.
+func (g *Graph) DE() string {
+	if v := g.de.Load(); v != nil {
+		return v.(string)
+	}
+	return ""
+}
+
+// applies reports whether an edge holds in the current environment.
+func (g *Graph) applies(e *Edge) bool {
+	de := g.DE()
+	if de == "" {
+		return true
+	}
+	want := e.MetaStrings("de")
+	if len(want) == 0 {
+		return true
+	}
+	for _, d := range want {
+		if d == de {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
 // Ancestors returns the transitive is-a ancestors of a concept, nearest first.

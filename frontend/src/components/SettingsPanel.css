@@ -384,7 +384,7 @@
 }
 
 .execution-engine .execution-queued-badge {
-  margin-left: auto;
+  margin-left: 0; /* the pop-out button owns the row's free space */
   font-size: 9px !important;
   letter-spacing: 1px;
   color: #7cc0e8;
@@ -1004,17 +1004,36 @@
   }
 }
 
-/** Pop-out: the Execution engine tab in its own window, for a whole screen. */
-.execution-engine .execution-popout-btn {
+/** Pop-out: the Execution engine tab in its own window, for a whole screen.
+    A small quiet square at the right end of the row, after the status pills. */
+.execution-engine .execution-meta-row .execution-popout-btn {
+  order: 10;
   margin-left: auto;
-  font-size: 10px !important;
-  letter-spacing: 0.4px;
-  padding: 2px 8px !important;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 4px;
-  opacity: 0.75;
-  transition: opacity 0.15s ease;
-  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.6);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
-.execution-engine .execution-popout-btn:hover {
-  opacity: 1;
+.execution-engine .execution-meta-row .execution-popout-btn:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.06);
+}
+.execution-engine .execution-meta-row .execution-popout-btn:focus {
+  outline: none;
+}
+.execution-engine .execution-meta-row .execution-popout-btn:focus-visible {
+  border-color: #ffffff;
 }

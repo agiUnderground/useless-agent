@@ -39,6 +39,15 @@ func (e *Evidence) DetailString(key string) string {
 	return ""
 }
 
+// DetailBool reports a boolean detail.
+func (e *Evidence) DetailBool(key string) bool {
+	if e == nil || e.Details == nil {
+		return false
+	}
+	b, _ := e.Details[key].(bool)
+	return b
+}
+
 // DetailFloat returns a numeric detail (0 when absent).
 func (e *Evidence) DetailFloat(key string) float64 {
 	if e == nil || e.Details == nil {

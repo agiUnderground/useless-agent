@@ -35,6 +35,8 @@ func registerProbers(s *Space) {
 	r.Register(&backgroundProber{})
 	r.Register(&screenProber{})
 	r.Register(&coverProber{})
+	r.Register(&lockScreenProber{})
+	r.Register(&launcherProber{})
 }
 
 // lettersProber reads the text of every label from its pixels (geometric
@@ -200,6 +202,19 @@ func desktopColor(px *Pixels, scope Scope) rgb {
 		}
 	}
 	return px.RectEstimate(Rect{X0: 0, Y0: 0, X1: px.obs.W, Y1: px.obs.H}, 64, 24).Color
+}
+
+// isBackground says whether the pixel at (x, y) looks like the empty desktop:
+// like the desktop image remembered at that very place (a wallpaper), else
+// like the desktop's remembered color.
+func isBackground(px *Pixels, scope Scope, x, y int) bool {
+	c := px.At(x, y)
+	if scope.Space != nil {
+		if f, ok := scope.Space.backgroundAt(x, y); ok {
+			return dist(c, f) <= bgTolerance
+		}
+	}
+	return dist(c, desktopColor(px, scope)) <= 40
 }
 
 func hexColor(c rgb) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
@@ -465,18 +480,36 @@ func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		y0, step int
 		name     string
 	}{{0, 1, "top"}, {obs.H - 1, -1, "bottom"}} {
-		est := px.RowEstimate(edge.y0, 24, 20)
+		// A floating panel (Plasma) leaves a strip of desktop between itself
+		// and the screen edge: its own first row is a few rows further in, a
+		// row of one color unlike the edge's.
+		y0 := edge.y0
+		est := px.RowEstimate(y0, 24, 20)
 		if est.Share < 0.75 {
-			continue
+			edgeColor := est.Color
+			found := false
+			for d := 1; d <= 24; d++ {
+				y := edge.y0 + edge.step*d
+				if y < 0 || y >= obs.H {
+					break
+				}
+				if e2 := px.RowEstimate(y, 24, 20); e2.Share >= 0.75 && dist(e2.Color, edgeColor) > 30 {
+					y0, est, found = y, e2, true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
 		}
 		bg := est.Color
 		rowShare := func(d int) float64 {
-			y := edge.y0 + edge.step*d
+			y := y0 + edge.step*d
 			return px.RowShare(y, 12, bg, 24)
 		}
 		lastGood, firstBad := 0, -1
 		for _, d := range []int{1, 2, 3, 5, 8, 12, 17, 24, 32, 45, 64, 90, 128, 159} {
-			if edge.y0+edge.step*d < 0 || edge.y0+edge.step*d >= obs.H {
+			if y0+edge.step*d < 0 || y0+edge.step*d >= obs.H {
 				break
 			}
 			if rowShare(d) < 0.5 {
@@ -499,7 +532,7 @@ func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		}
 		height := lo + 1
 		// A single uniform border row in a different color belongs to the panel.
-		y := edge.y0 + edge.step*hi
+		y := y0 + edge.step*hi
 		if border := px.RowEstimate(y, 12, 20); border.Share >= 0.7 && !similar(border.Color, bg, 30) {
 			if ny := y + edge.step; ny >= 0 && ny < obs.H && px.RowShare(ny, 12, bg, 24) < 0.2 {
 				height++
@@ -508,9 +541,9 @@ func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		if height < 14 || height >= 160 {
 			continue
 		}
-		rect := Rect{X0: 0, Y0: 0, X1: obs.W, Y1: height}
+		rect := Rect{X0: 0, Y0: y0, X1: obs.W, Y1: y0 + height}
 		if edge.step < 0 {
-			rect = Rect{X0: 0, Y0: obs.H - height, X1: obs.W, Y1: obs.H}
+			rect = Rect{X0: 0, Y0: y0 + 1 - height, X1: obs.W, Y1: y0 + 1}
 		}
 		uniformity := px.SimilarShare(rect, 96, bg, 24)
 		if uniformity < 0.5 {
@@ -1751,7 +1784,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			if skip {
 				continue
 			}
-			grid[gy*gw+gx] = dist(px.At(min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2)), desktop) > 40
+			grid[gy*gw+gx] = !isBackground(px, scope, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2))
 		}
 	}
 	var out []*Evidence
@@ -1775,7 +1808,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 					x := x0 + int(t*float64(x1-x0))
 					y := y0 + int(t*float64(y1-y0))
 					n++
-					if dist(px.At(x, y), desktop) > 30 {
+					if !isBackground(px, scope, x, y) {
 						hits++
 					}
 				}
@@ -1785,7 +1818,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			mid := r.Y0 + r.H()/2
 			lineX := func(from, to int) int {
 				for x := from; x != to; {
-					if dist(px.At(x, mid), desktop) > 30 {
+					if !isBackground(px, scope, x, mid) {
 						return x
 					}
 					if from < to {
@@ -1949,6 +1982,9 @@ func (envProber) Desc() string {
 }
 func (envProber) Needs() []string { return nil }
 
+// lockerClasses are the window classes of the programs that lock a screen.
+var lockerClasses = []string{"kscreenlock", "light-locker", "xscreensaver", "gnome-screensaver", "loginwindow", "xsecurelock", "i3lock", "swaylock", "betterlockscreen"}
+
 var envClasses = map[string][]string{
 	"xfce":     {"xfce4-panel", "xfwm4", "xfce4-session", "xfdesktop", "xfce4-appfinder", "whiskermenu"},
 	"kde":      {"plasmashell", "kwin", "krunner", "plasma"},
@@ -1970,6 +2006,24 @@ func (p envProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope
 	if err := json.Unmarshal([]byte(obs.Windows), &snap); err != nil {
 		return nil, nil
 	}
+	// The locker is a known program too: whatever the lock screen looks
+	// like (a password field, a clock, a blank), its window names it.
+	if scope.ConceptID == "de.lock-screen" {
+		n := 0
+		for _, w := range snap.Windows {
+			c := strings.ToLower(w.Class + " " + w.Instance)
+			for _, cl := range lockerClasses {
+				if strings.Contains(c, cl) {
+					n += len(cl)
+				}
+			}
+		}
+		if n > 0 {
+			return []*Evidence{{ConceptID: "de.lock-screen", ProberID: p.ID(), Conf: 0.95, Rect: Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, At: time.Now(),
+				Details: map[string]any{"static": true, "area": true, "program": n, "shape": "rectangle", "shapeConf": 0.9}}}, nil
+		}
+		return nil, nil
+	}
 	hits := map[string]int{}
 	for _, w := range snap.Windows {
 		c := strings.ToLower(w.Class + " " + w.Instance)
@@ -1986,6 +2040,9 @@ func (p envProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope
 		if n > bestN {
 			best, bestN = env, n
 		}
+	}
+	if best != "" && scope.Space != nil {
+		scope.Space.graph.SetDE(best) // the context of every edge tagged with "de"
 	}
 	if best == "" || scope.ConceptID != best {
 		return nil, nil
@@ -2035,14 +2092,37 @@ func (screenProber) Desc() string {
 }
 func (screenProber) Needs() []string { return nil }
 
-func (p screenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
+func (p screenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	screen := Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}
 	est := px.RectEstimate(screen, 96, 24)
+	image := false
 	if est.Share < 0.3 {
-		return nil, nil
+		// Not one color but an image (a wallpaper): the desktop is what
+		// looks like the desktop image remembered at each place. Its size
+		// is the screen's: nothing on the desktop is larger than it.
+		if scope.Space == nil {
+			return nil, nil
+		}
+		if _, ok := scope.Space.backgroundAt(obs.W/2, obs.H/2); !ok {
+			return nil, nil
+		}
+		hits, n := 0, 0
+		for gy := 0; gy < 12; gy++ {
+			for gx := 0; gx < 16; gx++ {
+				n++
+				if isBackground(px, scope, (2*gx+1)*obs.W/32, (2*gy+1)*obs.H/24) {
+					hits++
+				}
+			}
+		}
+		est.Share = float64(hits) / float64(n)
+		if est.Share < 0.5 {
+			return nil, nil
+		}
+		image = true
 	}
 	return []*Evidence{{ConceptID: "background", ProberID: p.ID(), Conf: round(clamp(0.5+est.Share/2, 0, 0.98), 2), Rect: screen, At: time.Now(),
-		Details: map[string]any{"static": true, "area": true, "screen": true, "color": hexColor(est.Color), "colorShare": round(est.Share, 2), "shape": "rectangle", "shapeConf": 0.9}}}, nil
+		Details: map[string]any{"static": true, "area": true, "screen": true, "color": hexColor(est.Color), "colorShare": round(est.Share, 2), "image": image, "shape": "rectangle", "shapeConf": 0.9}}}, nil
 }
 
 // colorRegions returns the surfaces of one color a region is made of:
@@ -2129,9 +2209,18 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	if !known {
 		est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24)
 		if est.Share < 0.5 {
-			return nil, nil
+			// No single desktop color (a wallpaper): the desktop image
+			// remembered at each place tells the desktop from what covers it.
+			if scope.Space == nil {
+				return nil, nil
+			}
+			if _, ok := scope.Space.backgroundAt(obs.W/2, obs.H/2); !ok {
+				return nil, nil
+			}
+			known = true
+		} else {
+			bg = est.Color
 		}
-		bg = est.Color
 	}
 	const step = 32
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
@@ -2139,8 +2228,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	covered := 0
 	for gy := 0; gy < gh; gy++ {
 		for gx := 0; gx < gw; gx++ {
-			c := px.At(min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2))
-			if dist(c, bg) > 60 {
+			if !isBackground(px, scope, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2)) {
 				grid[gy*gw+gx] = true
 				covered++
 			}
@@ -2160,7 +2248,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		rowBG := func(y int) bool {
 			hits := 0
 			for i := 0; i < 12; i++ {
-				if dist(px.At(r.X0+(2*i+1)*r.W()/24, y), bg) <= 40 {
+				if isBackground(px, scope, r.X0+(2*i+1)*r.W()/24, y) {
 					hits++
 				}
 			}
@@ -2169,7 +2257,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		colBG := func(x int) bool {
 			hits := 0
 			for i := 0; i < 12; i++ {
-				if dist(px.At(x, r.Y0+(2*i+1)*r.H()/24), bg) <= 40 {
+				if isBackground(px, scope, x, r.Y0+(2*i+1)*r.H()/24) {
 					hits++
 				}
 			}
@@ -2210,6 +2298,109 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		conf := clamp(0.6+0.3*density, 0, 0.92)
 		out = append(out, &Evidence{ConceptID: CWindow, ProberID: p.ID(), Conf: round(conf, 2), Rect: r, At: time.Now(),
 			Details: map[string]any{"static": true, "source": "covers the desktop", "cells": c.Area, "density": round(density, 2), "shape": "rectangle", "shapeConf": 0.7, "color": hexColor(bg)}})
+	}
+	return out, nil
+}
+
+// lockScreenProber recognizes a lock screen from pixels alone: the panel and
+// every window are gone (no desktop is shown), nothing is a menu, and a
+// password field or a large text sits in the middle of the screen.
+type lockScreenProber struct{}
+
+func (lockScreenProber) ID() string   { return "pixel.lock-screen" }
+func (lockScreenProber) Kind() string { return "pixel" }
+func (lockScreenProber) Desc() string {
+	return "A lock screen: no panel, no window, no menu — one surface over the whole screen with a password field or a large text in its middle."
+}
+
+// Only the panel is probed for it: the lock screen hides the panel, and the
+// panel prober is cheap. Windows and menus, when other concepts looked for
+// them, rule it out — a dense search for them would cost most of the frame.
+func (lockScreenProber) Needs() []string { return []string{"desktop.panel"} }
+
+func (p lockScreenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	for _, cid := range []string{"desktop.panel", CWindow, CMenu, "desktop.dialog"} {
+		if len(obs.Evidence(cid)) > 0 {
+			return nil, nil
+		}
+	}
+	screen := Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}
+	field := false
+	for _, f := range obs.Evidence("desktop.text-field") {
+		cx, cy := float64(f.Rect.X0+f.Rect.W()/2)/float64(obs.W), float64(f.Rect.Y0+f.Rect.H()/2)/float64(obs.H)
+		if cx > 0.25 && cx < 0.75 && cy > 0.15 && cy < 0.9 {
+			field = true
+			break
+		}
+	}
+	// The surface: one color, or a blurred image — a few samples far apart
+	// differ little from the screen's dominant color.
+	est := px.RectEstimate(screen, 64, 40)
+	conf := 0.55
+	if field {
+		conf = 0.85
+	} else if est.Share >= 0.6 {
+		conf = 0.7
+	}
+	return []*Evidence{{ConceptID: "de.lock-screen", ProberID: p.ID(), Conf: conf, Rect: screen, At: time.Now(),
+		Details: map[string]any{"static": true, "area": true, "field": field, "color": hexColor(est.Color), "colorShare": round(est.Share, 2), "shape": "rectangle", "shapeConf": 0.9}}}, nil
+}
+
+// launcherProber finds the applications button by its place: the panel's
+// first item. On most Linux desktops the button that opens the applications
+// menu is the leftmost thing in the panel, whatever its icon looks like
+// (Plasma's launcher, Xfce's whisker menu, MATE's menu) — the probability
+// of that is the "left end" relation, which each environment states.
+type launcherProber struct{}
+
+func (launcherProber) ID() string   { return "pixel.panel-end" }
+func (launcherProber) Kind() string { return "pixel" }
+func (launcherProber) Desc() string {
+	return "The applications button as the panel's first item: the leftmost button in a full-width panel, by its place, whatever its icon."
+}
+
+// The panel's items are read here directly (ensureProber): asking for the
+// concept "panel button" would fan out to every kind of button, windows
+// included, and cost most of the frame.
+func (launcherProber) Needs() []string { return []string{"desktop.panel"} }
+
+func (p launcherProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope Scope) ([]*Evidence, error) {
+	if scope.Space != nil {
+		if err := scope.Space.ensureProber(ctx, obs, "pixel.panel-items", "desktop.panel-button", "desktop.panel"); err != nil && ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	pb := 0.8
+	if scope.Space != nil {
+		for _, e := range scope.Space.graph.Out(CApplicationsButton, RelLocated) {
+			if e.To == "rel.left-end" && scope.Space.EdgeProb(e) > pb {
+				pb = scope.Space.EdgeProb(e)
+			}
+		}
+	}
+	var out []*Evidence
+	for _, pn := range obs.Evidence("desktop.panel") {
+		if pn.DetailBool("partial") || pn.Rect.W() < obs.W/2 {
+			continue // a dock's first icon is some program, not the menu
+		}
+		var first *Evidence
+		for _, b := range obs.Evidence("desktop.panel-button") {
+			// Inside the panel, and a real item: a corner or a border of the
+			// panel itself is a sliver without content.
+			if b.Rect.Y0 < pn.Rect.Y0 || b.Rect.Y1 > pn.Rect.Y1 || b.Rect.W() < 16 || b.DetailFloat("contentW") < 10 ||
+				!pn.Rect.ContainsRect(Rect{X0: b.Rect.X0, Y0: pn.Rect.Y0 + 1, X1: b.Rect.X1, Y1: pn.Rect.Y0 + 2}) {
+				continue
+			}
+			if first == nil || b.Rect.X0 < first.Rect.X0 {
+				first = b
+			}
+		}
+		if first == nil || float64(first.Rect.X0-pn.Rect.X0)/float64(pn.Rect.W()) > 0.08 {
+			continue
+		}
+		out = append(out, &Evidence{ConceptID: CApplicationsButton, ProberID: p.ID(), Conf: round(clamp(0.3+0.55*pb, 0, 0.9), 2), Rect: first.Rect, At: time.Now(),
+			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.6, "byPlace": true, "edge": pn.DetailString("edge"),
+				"posLeft": round(float64(first.Rect.X0-pn.Rect.X0)/float64(pn.Rect.W()), 3), "contentRect": first.Details["contentRect"]}})
 	}
 	return out, nil
 }

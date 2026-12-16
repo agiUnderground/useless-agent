@@ -183,7 +183,7 @@ func SeedGraph() *Graph {
 	add("desktop.window-button.close", "close button", "closes the window", KindDesktop, prior(0.8), fpr(0.1))
 	add("desktop.window-button.maximize", "maximize button", "makes the window fill the screen", KindDesktop, prior(0.7), fpr(0.1))
 	add("desktop.window-button.minimize", "minimize button", "hides the window", KindDesktop, prior(0.7), fpr(0.1))
-	add(CApplicationsButton, "applications button", "the button that opens the applications menu", KindDesktop, prior(0.35), fpr(0.03), probes("pixel.prototype"),
+	add(CApplicationsButton, "applications button", "the button that opens the applications menu", KindDesktop, prior(0.35), fpr(0.03), probes("pixel.prototype", "pixel.panel-end"),
 		aliases("applications button", "applications", "apps button", "whisker menu", "start menu", "menu button", "launcher button"),
 		salient(), taskable())
 
@@ -217,6 +217,11 @@ func SeedGraph() *Graph {
 	e("desktop.dock", CPanel, RelIsA, 0.95, nil)
 	e("desktop.dock", "rel.bottom", RelLocated, 0.8, map[string]any{"of": "display"})
 	e(CPanel, "rel.top", RelLocated, 0.6, map[string]any{"of": "display"})
+	// Where the panel is depends on the environment: the same concept, a
+	// probability per desktop ("de" in the meta; the engine keeps only the
+	// edges of the environment it sees).
+	e(CPanel, "rel.top", RelLocated, 0.85, map[string]any{"of": "display", "de": []string{"xfce", "gnome", "mate", "cinnamon"}, "scope": "de"})
+	e(CPanel, "rel.bottom", RelLocated, 0.85, map[string]any{"of": "display", "de": []string{"kde"}, "scope": "de"})
 
 	e("desktop.button", "not-physical", RelIsA, 1.0, nil)
 	e("desktop.button", "geo.rectangle", RelRequires, 0.98, map[string]any{"hard": true, "attr": "shape", "value": "rectangle"})
@@ -268,6 +273,7 @@ func SeedGraph() *Graph {
 	e(CApplicationsButton, CLabel, RelRequires, 0.7, map[string]any{"optional": true, "where": map[string]any{"glyphs": 5}})
 	e(CApplicationsButton, CIcon, RelHasPart, 0.6, map[string]any{"optional": true})
 	e(CApplicationsButton, "rel.left-end", RelLocated, 0.8, map[string]any{"of": CPanel})
+	e(CApplicationsButton, "rel.left-end", RelLocated, 0.9, map[string]any{"of": CPanel, "de": []string{"kde", "xfce", "mate", "cinnamon"}, "scope": "de"})
 	e(CApplicationsButton, "act.open", RelAffords, 0.95, nil)
 
 	// ---- Environment beliefs (fluid) ----------------------------------------
@@ -671,7 +677,7 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 
 	// ---- The applications menu names the programs -----------------------
 	add("desktop.applications-menu", "applications menu", "the menu that lists the installed programs, opened from the applications button", KindDesktop,
-		aliases("applications menu", "app menu", "apps menu", "start menu", "programs menu", "launcher menu", "application menu"), taskable())
+		aliases("applications menu", "app menu", "apps menu", "start menu", "programs menu", "launcher menu", "application menu", "application launcher", "app launcher", "kickoff"), taskable())
 	e("desktop.applications-menu", CMenu, RelIsA, 0.95, nil)
 	add("desktop.menu-entry", "menu entry", "one line of an open menu; its text names what clicking it opens", KindDesktop,
 		aliases("menu entry", "menu item", "entry", "item"), taskable(), probes("pixel.letters"))
@@ -683,7 +689,10 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 	e("desktop.applications-menu", "desktop.menu-entry", RelHasPart, 0.9, map[string]any{"count": -1})
 	e("desktop.applications-menu", "act.close", RelAffords, 0.95, nil)
 	// The applications button opens the applications menu (below it).
+	// The menu opens on the panel's side that faces the screen: under a top
+	// panel (Xfce, GNOME, MATE), above a bottom one (Plasma).
 	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.below"})
+	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.above", "de": []string{"kde"}, "scope": "kde"})
 	e("desktop.applications-button", "act.click", RelAffords, 0.95, nil)
 	e("act.open", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.menu-entry", "requires": "", "note": "the program's entry in an open menu"})
 	e("act.open", "act.click", RelMeans, 0.75, map[string]any{"scope": "program", "target": "desktop.applications-menu", "requires": "", "note": "the applications menu, where programs are listed by name"})
@@ -816,6 +825,25 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 			e(id, "linux", RelRequires, 0.95, nil)
 		}
 	}
+	// ---- The lock screen: a surface that hides the desktop and asks for a
+	// password. The program that locks is known (x11.env); its look is not
+	// needed. Getting past it: click it (the password field takes focus),
+	// type the password when the desktop has one, confirm.
+	if c, ok := g.Get("de.lock-screen"); ok {
+		c.Probers = append(c.Probers, "x11.env", "pixel.lock-screen")
+		c.Salient = true
+		c.Aliases = append(c.Aliases, "locked screen", "unlock screen", "password prompt")
+	}
+	e("de.lock-screen", "desktop-environment", RelCovers, 0.98, nil)
+	e("de.lock-screen", "state.locked", RelHasState, 0.95, nil)
+	e("de.lock-screen", "security.password", RelRequires, 0.7, map[string]any{"optional": true, "note": "an account without a password is let in by an empty one"})
+	e("de.lock-screen", "act.unlock", RelAffords, 0.95, nil)
+	add("act.unlock", "unlock", "get past the lock screen: type the password and confirm", KindAction, prior(0.9), fpr(0.05),
+		aliases("unlock", "unlock the screen", "unlock screen", "log in", "login"), taskable())
+	e("act.unlock", "act.click", RelMeans, 0.85, map[string]any{"scope": "lock", "target": "de.lock-screen", "requires": "de.lock-screen", "thenType": "password",
+		"note": "click the lock screen (its password field takes focus), type the password if there is one, confirm"})
+	e("act.unlock", "de.lock-screen", RelExpect, 0.95, map[string]any{"after": []string{"act.click"}, "gone": true, "minMs": 300, "maxMs": 6000})
+
 	// Labels on screen that name the environment confirm it ("About Xfce").
 	for _, id := range []string{"xfce", "kde", "gnome"} {
 		if c, ok := g.Get(id); ok {
