@@ -499,29 +499,34 @@
 }
 
 /** Voice input left of Send, on one row: the microphone is a small square
- *  as tall as Send; Send takes all the remaining width. */
+ *  exactly as tall as Send; Send takes all the remaining width. Fixed,
+ *  explicit sizes — nothing derived from stretch or aspect ratios. */
 .chat-send-row {
   display: flex;
   flex-direction: row;
-  align-items: stretch;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
 }
 .chat-send-row .control-button {
   margin-top: 0;
+  height: 42px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  text-align: center;
+  line-height: 1;
 }
 .chat-send-row .mic-button {
-  /* As tall as Send (stretched to the row), and exactly as wide: a square. */
-  align-self: stretch;
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 0;
-  height: auto;
+  flex: 0 0 42px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  height: 42px;
   padding: 0;
-  line-height: 1;
   font-size: 16px;
-  aspect-ratio: 1 / 1;
-  box-sizing: border-box;
 }
 .chat-send-row #llmSendButton {
   flex: 1 1 auto;
