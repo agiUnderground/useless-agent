@@ -1830,9 +1830,6 @@ func (r *Runner) looksLikeMenu(ev *Evaluator, rect Rect) bool {
 		if m.Rect.IoU(rect) >= 0.5 || m.Rect.ContainmentOf(rect) >= 0.7 {
 			return true
 		}
-		if rect.ContainmentOf(m.Rect) >= 0.7 && rect.Area() <= m.Rect.Area()*5/4 {
-			return true
-		}
 	}
 	return false
 }
