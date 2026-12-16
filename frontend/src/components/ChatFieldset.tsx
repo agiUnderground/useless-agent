@@ -131,9 +131,17 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
     committedRef.current = '';
   };
 
-  const startListening = () => {
+  const startListening = async () => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) return;
+    // The browser asks for the microphone here (once), before speech starts.
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      alert('Microphone access was denied — allow the microphone for this site to use voice input.');
+      return;
+    }
     const rec = new SR();
     rec.continuous = true;
     rec.interimResults = true;
