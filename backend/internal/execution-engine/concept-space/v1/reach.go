@@ -36,8 +36,10 @@ func (r *Runner) windowsBefore() []*Instance {
 // existedBefore reports whether a rect is one of the windows identified
 // before the action.
 func (r *Runner) existedBefore(rect Rect) bool {
+	// The same thing: a menu that opened inside a window that was already
+	// there is new, so only a real overlap of the two counts.
 	for _, b := range r.before {
-		if b.Rect.IoU(rect) >= 0.3 || b.Rect.ContainmentOf(rect) >= 0.6 || rect.ContainmentOf(b.Rect) >= 0.6 {
+		if b.Rect.IoU(rect) >= 0.5 {
 			return true
 		}
 	}

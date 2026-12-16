@@ -1355,6 +1355,15 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 	if s := scope.Space; s != nil {
 		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
 	}
+	// A window that reaches the screen's top (a maximized one) has the
+	// panel over it: its header is looked for under the panel.
+	if r.Y0 <= 2 {
+		for _, pn := range obs.Evidence("desktop.panel") {
+			if pn.Rect.Y0 <= 4 && pn.Rect.W() >= obs.W/2 && pn.Rect.Y1 < r.Y1-40 && pn.Rect.Y1 > r.Y0 {
+				r.Y0 = pn.Rect.Y1
+			}
+		}
+	}
 	// A panel is a band at the screen's edge, not a window's header: the
 	// check is made on the header band once found (below).
 	panelBand := func(h Rect) bool {
