@@ -135,11 +135,22 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) return;
     // The browser asks for the microphone here (once), before speech starts.
+    // It only can on a secure page; and a block stored for this site is not
+    // asked about again — both are said plainly instead of "denied".
+    if (typeof window.isSecureContext === 'undefined' || !window.isSecureContext || !navigator.mediaDevices) {
+      alert('Voice input needs a secure page: open this app over HTTPS or from http://localhost (the browser gives microphone access to no other page).');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
-    } catch {
-      alert('Microphone access was denied — allow the microphone for this site to use voice input.');
+    } catch (e) {
+      const blocked = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      alert(
+        blocked
+          ? 'Microphone access is blocked for this site and the browser will not ask again: click the permissions icon at the left of the address bar, allow the microphone, and reload.'
+          : 'Microphone access failed: ' + (e instanceof Error ? e.message : String(e)),
+      );
       return;
     }
     const rec = new SR();
