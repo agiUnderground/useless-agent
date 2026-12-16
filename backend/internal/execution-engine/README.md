@@ -78,3 +78,30 @@ uses a model only as a fallback for requests it cannot map.
 
 The frontend discovers engines from `GET /execution-engines` and shows them in
 the dropdown to the left of the model selector.
+
+## Concept space (Probabilistic concept space)
+
+Everything in this engine is derived from raw pixels — no OCR, no
+window-manager hints. Concepts are recognized by probers that read pixels
+through a counted reader (`Pixels`): they sample where a concept is most
+probable, refine candidates by probing their edges and stop as soon as a
+sequential probability ratio test confirms or refutes them. A concept is
+identified when its probability-ordered requirement chain leaves no hard
+requirement unconfirmed and the posterior clears the threshold; the identity
+of a label is a learned pixel prototype, not a word. A sentinel goroutine
+probes the screen continuously, reports entropy per screen square and keeps
+concepts alive through time until an entropy spike forces revalidation.
+Probers are scored from runtime outcomes and with
+`go run ./cmd/concept-space-score -samples <dir>` against labeled
+screenshots (`labels.json`). The live state is served under
+`/concept-space/*` and shown in Settings → Execution engine. Everything
+learned is stored in `<data-dir>/concept-space.db` and survives restarts.
+
+Requests are tokenized locally into an object concept and a goal ("close a
+menu" → `desktop.menu` + `act.close`). The engine performs no action that is
+specific to a concept: a goal that is not a primitive action is reached
+through `means` edges of the graph (`act.close —means→ act.key {scope:
+desktop.menu, key: esc}`), tried most-probable first and verified against
+`expect` edges within their time windows (`gone: true` means the concept must
+have disappeared). Add a concept, its relations and a way to recognize it,
+and the engine can act on it; nothing else is needed.
