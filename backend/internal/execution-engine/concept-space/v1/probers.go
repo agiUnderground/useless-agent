@@ -189,6 +189,19 @@ func (p lettersProber) Probe(ctx context.Context, obs *Observation, px *Pixels, 
 	return out, nil
 }
 
+// desktopColor is the color of the empty desktop: the one remembered from
+// frames where the desktop was mostly empty when known (a big window or an
+// open menu would otherwise make the frame's dominant color the "desktop",
+// and the desktop itself a "window"), else the frame's dominant color.
+func desktopColor(px *Pixels, scope Scope) rgb {
+	if scope.Space != nil {
+		if c, ok := scope.Space.DesktopColor(); ok {
+			return c
+		}
+	}
+	return px.RectEstimate(Rect{X0: 0, Y0: 0, X1: px.obs.W, Y1: px.obs.H}, 64, 24).Color
+}
+
 func hexColor(c rgb) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
 func parseHexColor(s string) (rgb, bool) {
@@ -446,7 +459,7 @@ func (panelProber) Desc() string {
 }
 func (panelProber) Needs() []string { return nil }
 
-func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
+func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	var out []*Evidence
 	for _, edge := range []struct {
 		y0, step int
@@ -507,7 +520,7 @@ func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ 
 		out = append(out, &Evidence{ConceptID: "desktop.panel", ProberID: p.ID(), Conf: conf, Rect: rect, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": conf, "edge": edge.name, "height": rect.H(), "width": rect.W(), "uniformity": round(uniformity, 3), "color": hexColor(bg)}})
 	}
-	return append(out, p.partialStrips(obs, px, out)...), nil
+	return append(out, p.partialStrips(obs, px, out, scope)...), nil
 }
 
 // partialStrips finds strips along the top and bottom edges that do not span
@@ -515,8 +528,8 @@ func (p panelProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ 
 // differs from the desktop background, extending inward like a panel. Docks
 // are full of icons, so a row counts as part of the strip when a fifth of it
 // keeps the strip's color.
-func (p panelProber) partialStrips(obs *Observation, px *Pixels, found []*Evidence) []*Evidence {
-	desktop := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+func (p panelProber) partialStrips(obs *Observation, px *Pixels, found []*Evidence, scope Scope) []*Evidence {
+	desktop := desktopColor(px, scope)
 	const sampleStep = 8
 	var out []*Evidence
 	// Runs that lie inside a full-width panel are its items, not panels.
@@ -931,7 +944,7 @@ func (regionsProber) Desc() string {
 }
 func (regionsProber) Needs() []string { return nil }
 
-func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
+func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	const step = 24
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
 	if gw < 2 || gh < 2 {
@@ -1004,7 +1017,8 @@ func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, 
 			out = append(out, &Evidence{ConceptID: "geo.square", ProberID: p.ID(), Conf: round(conf*0.95, 2), Rect: r, At: time.Now(),
 				Details: map[string]any{"shape": "square", "shapeConf": round(conf*0.95, 2), "color": hexColor(c.color)}})
 		}
-		if r.W() >= 240 && r.H() >= 150 {
+		desktop := desktopColor(px, scope)
+		if r.W() >= 240 && r.H() >= 150 && !(dist(c.color, desktop) < 40 && r.Area() > obs.W*obs.H*35/100) {
 			out = append(out, &Evidence{ConceptID: "desktop.window", ProberID: p.ID(), Conf: round(0.3*score, 2), Rect: r, At: time.Now(),
 				Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "color": hexColor(c.color), "source": "uniform region"}})
 		}
@@ -1230,7 +1244,7 @@ func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	// Everything that is not desktop background, on a coarse grid.
 	const step = 16
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
-	bg := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+	bg := desktopColor(px, scope)
 	grid := make([]bool, gw*gh)
 	for gy := 0; gy < gh; gy++ {
 		for gx := 0; gx < gw; gx++ {
@@ -1545,7 +1559,7 @@ func (p desktopIconProber) Probe(ctx context.Context, obs *Observation, px *Pixe
 	if gw < 2 || gh < 2 {
 		return nil, nil
 	}
-	bg := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+	bg := desktopColor(px, scope)
 	if s := scope.Space; s != nil {
 		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
 		_ = s.ensureEvidence(ctx, obs, CWindow, 0)
@@ -1722,7 +1736,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	panels := obs.Evidence("desktop.panel")
 	const step = 16
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
-	desktop := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+	desktop := desktopColor(px, scope)
 	grid := make([]bool, gw*gh)
 	for gy := 0; gy < gh; gy++ {
 		for gx := 0; gx < gw; gx++ {
