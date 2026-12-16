@@ -9,6 +9,11 @@ import (
 // controls of its interfaces, files and folders, the command line, the web
 // and the network, media, system settings, time and states, the actions one
 // performs, relations between things, and the popular programs.
+// fmAskable are the file-manager things a request can be about.
+var fmAskable = map[string]bool{"trash": true, "restore": true, "show hidden files": true, "sort by name": true, "sort by size": true, "sort by date": true,
+	"open in terminal": true, "open with": true, "copy path": true, "extract here": true, "compress": true, "new document": true, "duplicate file": true,
+	"bookmarks": true, "recent files": true, "hidden file": true, "hidden folder": true}
+
 func seedTheWorld4(g *Graph) {
 	add := func(id, name, desc, kind, parent string, alias ...string) {
 		if _, ok := g.Get(id); ok {
@@ -26,6 +31,11 @@ func seedTheWorld4(g *Graph) {
 		for _, n := range names {
 			id := prefix + "." + strings.ReplaceAll(strings.ToLower(n), " ", "-")
 			add(id, n, fmt.Sprintf(descFmt, n), kind, parent, strings.ToLower(n))
+			if prefix == "fm" { // only what one can ask for; the rest is recognized on screen
+				if c, ok := g.Get(id); ok && !fmAskable[n] {
+					c.Taskable, c.Passive = false, true
+				}
+			}
 			switch prefix {
 			case "ui":
 				g.AddEdge(id, "desktop-environment", RelRequires, 0.9, nil)

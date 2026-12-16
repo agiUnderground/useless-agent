@@ -27,6 +27,11 @@ func seedTheWorld5(g *Graph) {
 		for _, n := range names {
 			id := prefix + "." + strings.ReplaceAll(strings.ToLower(n), " ", "-")
 			add(id, n, fmt.Sprintf(descFmt, n), kind, parent, strings.ToLower(n))
+			if !(prefix == "kde" || prefix == "xfce" || prefix == "other") { // parts of an interface are recognized on screen, never asked for
+				if c, ok := g.Get(id); ok {
+					c.Taskable, c.Passive = false, true
+				}
+			}
 			g.AddEdge(id, "desktop-environment", RelRequires, 0.9, nil)
 			switch prefix {
 			case "search", "text":
@@ -280,7 +285,8 @@ func seedTheWorld5(g *Graph) {
 	g.AddEdge("fm.working-area", "act.right-click", RelAffords, 0.95, nil)
 	g.AddEdge("fm.working-area", "desktop.context-menu", RelExpect, 0.95, map[string]any{"after": []string{"act.right-click"}, "minMs": 100, "maxMs": 2000, "spatial": "rel.near"})
 	if c, ok := g.Get("fm.new-folder-entry"); ok {
-		c.Aliases = append(c.Aliases, "create folder", "new folder", "create new folder", "new directory", "create directory", "mkdir", "folder")
+		c.Aliases = append(c.Aliases, "create folder", "create new folder", "new directory", "create directory")
+		c.Taskable = false // a menu entry is found by its name on screen, never the object of a request
 	}
 	g.AddEdge("fm.create-new-submenu", "fm.new-folder-entry", RelHasPart, 0.8, nil)
 	g.AddEdge("desktop.context-menu", "fm.new-folder-entry", RelHasPart, 0.6, nil)
