@@ -1767,6 +1767,20 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		if !filled && !hollow {
 			continue
 		}
+		// The panel's bottom edge and shadow, joined with whatever sits under
+		// it, must not pass for a hollow frame.
+		underPanel := false
+		for _, pn := range panels {
+			if pn.Rect.W() >= obs.W/2 && pn.Rect.Y0 <= 4 && abs64(r.Y0-pn.Rect.Y1) <= 10 && !hollow {
+				underPanel = true
+			}
+			if pn.Rect.W() >= obs.W/2 && pn.Rect.Y0 <= 4 && abs64(r.Y0-pn.Rect.Y1) <= 10 && hollow && r.W() >= obs.W*9/10 {
+				underPanel = true
+			}
+		}
+		if underPanel {
+			continue
+		}
 		if checked >= 6 {
 			break
 		}

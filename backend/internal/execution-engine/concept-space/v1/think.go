@@ -32,9 +32,20 @@ func (r *Runner) alreadySo(ctx context.Context, res *Resolution, actOn string) b
 		}
 		if r.s.graph.HasPartTo(thing, CWindow) && !r.s.graph.IsA(thing, CWindow) {
 			// A program is open when its window is on screen, not when an
-			// icon or a menu entry stands for it.
+			// icon or a menu entry stands for it: the instance found must be
+			// a window of it, or lie inside one (its title names it).
 			if withPart := r.instanceWithPart(ctx, thing, Plan{Target: CWindow, Scope: CWindow}); withPart == nil {
-				return false
+				inside := false
+				cx, cy := inst.Rect.Center()
+				for _, w := range r.s.NewEvaluator(r.recogRef).Evaluate(ctx, CWindow, 12) {
+					if w.Identified && w.Rect.Pad(4).ContainsPoint(cx, cy) && w.Rect.Area() > inst.Rect.Area()*3 {
+						inside = true
+						break
+					}
+				}
+				if !inside {
+					return false
+				}
 			}
 		}
 		r.event("judge", thing, "", fmt.Sprintf("%s is on screen already (p=%.2f)", res.ConceptName, inst.Posterior))
@@ -186,6 +197,21 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 		if len(targets) == 0 {
 			break
 		}
+		// One thing once: a window seen as a window and as a dialog is one.
+		var uniq []*Instance
+		for _, t := range targets {
+			dup := false
+			for _, u := range uniq {
+				if u.Rect.IoU(t.Rect) >= 0.5 || u.Rect.ContainsRect(t.Rect) || t.Rect.ContainsRect(u.Rect) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				uniq = append(uniq, t)
+			}
+		}
+		targets = uniq
 		// The frontmost (largest, most recent) first.
 		for _, t := range targets {
 			if ctx.Err() != nil {
@@ -216,7 +242,7 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 				r.plan = way
 				ok, att := r.actAndVerify(ctx, &Resolution{ConceptID: t.ConceptID, ConceptName: t.ConceptName, ActionID: goal, ActionName: shortName(goal), ActOn: t.ConceptID, Params: map[string]any{}}, way, t, 0)
 				if ok {
-					report = append(report, fmt.Sprintf("%s at (%d,%d) %sd", t.ConceptName, t.Rect.X0, t.Rect.Y0, shortName(goal)[4:]))
+					report = append(report, fmt.Sprintf("%s at (%d,%d) %sd", t.ConceptName, t.Rect.X0, t.Rect.Y0, strings.TrimPrefix(goal, "act.")))
 					done = true
 					break
 				}

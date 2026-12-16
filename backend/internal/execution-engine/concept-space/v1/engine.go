@@ -1759,7 +1759,10 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 			candidates := ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors)
 			// What a way brings on screen (a program's window, a run dialog)
 			// is new: windows that existed before the action do not count.
-			fresh := r.s.graph.IsA(e.ConceptID, CWindow) && (res.ActionID == "act.open" || r.plan.Primitive == "act.key" || r.plan.Primitive == "act.run")
+			// What an action brings on screen is new: a window it opened, a menu
+			// it popped up. Structures that were there before (a tray that
+			// happens to look like a menu) do not confirm anything.
+			fresh := (r.s.graph.IsA(e.ConceptID, CWindow) || r.s.graph.IsA(e.ConceptID, CMenu)) && !e.Gone
 			if fresh && e.Polls < 2 {
 				var desc []string
 				for _, c := range candidates {
@@ -1777,7 +1780,7 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 				if fresh && r.existedBefore(cand.Rect) {
 					continue
 				}
-				if fresh && r.looksLikeMenu(ev, cand.Rect) {
+				if fresh && r.s.graph.IsA(e.ConceptID, CWindow) && !r.s.graph.IsA(e.ConceptID, CMenu) && r.looksLikeMenu(ev, cand.Rect) {
 					continue // a submenu that opened is not the program's window
 				}
 				e.Status = "met"
