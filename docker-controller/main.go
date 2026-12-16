@@ -32,6 +32,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,7 +59,9 @@ var (
 	token         = os.Getenv("CONTROLLER_TOKEN")
 	tokenFile     = envOr("CONTROLLER_TOKEN_FILE", tokenFileDefault)
 	sourceService = envOr("SOURCE_SERVICE", "backend")
-	listenAddr    = envOr("LISTEN_ADDR", ":8090")
+	// kdeImageTag is the backend built with KDE Plasma, built on demand.
+	kdeImageTag = envOr("KDE_IMAGE_TAG", "useless-agent-backend-kde:latest")
+	listenAddr  = envOr("LISTEN_ADDR", ":8090")
 )
 
 func envOr(key, def string) string {
@@ -264,6 +267,98 @@ func (c *dockerClient) remove(id string) error {
 
 func (c *dockerClient) removeVolume(name string) error {
 	return c.do("DELETE", "/volumes/"+name, nil, nil)
+}
+
+// kdeDockerfile derives the KDE Plasma build of the app from the template's
+// own image: the same app, the other desktop, and a session start that
+// honours DESKTOP=kde. The context is empty — everything is in the file.
+const kdeDockerfile = `FROM %s
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      kde-plasma-desktop konsole dolphin kate falkon \
+    && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+ENV DESKTOP=kde DISPLAY=:2
+RUN printf '%s\n' \
+  '#!/bin/bash' \
+  'mkdir -p "${DATA_DIR:-/data}/logs" "${ARTIFACTS_DIR:-/data/artifacts}"' \
+  'rm -f /tmp/.X2-lock /tmp/.X11-unix/X2' \
+  'Xvfb :2 -screen 0 1920x1080x24 & XVFB_PID=$!' \
+  'sleep 3' \
+  'if [ "${DESKTOP:-xfce}" = "kde" ]; then DISPLAY=:2 startplasma-x11 & else DISPLAY=:2 startxfce4 & fi' \
+  'DESKTOP_PID=$!' \
+  'sleep 8' \
+  'cleanup() { kill $XVFB_PID 2>/dev/null; kill $DESKTOP_PID 2>/dev/null; exit 0; }' \
+  'trap cleanup SIGTERM SIGINT' \
+  'exec ./main -ip=${BIND_IP:-} -port=${PORT:-8080} -display=${DISPLAY:-:2} -data-dir=${DATA_DIR:-/data} -config=${CONFIG_PATH:-/data/config.json} -provider=${PROVIDER:-} -key=${API_KEY:-} -model=${MODEL:-} -base-url=${BASE_URL:-}' \
+  > /app/start.sh && chmod +x /app/start.sh
+`
+
+var buildMu sync.Mutex
+
+// buildImage builds an image that does not exist yet, from a base image,
+// with the given Dockerfile (its one %s is the base). Builds are
+// serialized; a concurrent request for an image being built waits for it.
+func (c *dockerClient) buildImage(tag, base, dockerfile string) error {
+	buildMu.Lock()
+	defer buildMu.Unlock()
+	if c.imageExists(tag) {
+		return nil // built meanwhile
+	}
+	ctx, err := buildContext(fmt.Sprintf(dockerfile, base))
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://docker/build?t="+url.QueryEscape(tag)+"&dockerfile=Dockerfile&rm=1", bytes.NewReader(ctx))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	client := &http.Client{Transport: c.http.Transport, Timeout: 30 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("build %s: %w", tag, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("build %s: %s", tag, strings.TrimSpace(string(body)))
+	}
+	// The build stream reports its own outcome line by line.
+	for _, line := range strings.Split(string(body), "\n") {
+		var ev struct {
+			Error     string `json:"error"`
+			Stream    string `json:"stream"`
+			AuxDetail string `json:"auxDetail"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.Error != "" {
+			return fmt.Errorf("build %s: %s", tag, ev.Error)
+		}
+	}
+	if !c.imageExists(tag) {
+		return fmt.Errorf("build %s: the image did not appear", tag)
+	}
+	log.Printf("built image %s", tag)
+	return nil
+}
+
+// buildContext is a tar archive holding only a Dockerfile.
+func buildContext(dockerfile string) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	hdr := &tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile)), Format: tar.FormatPAX}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return nil, err
+	}
+	if _, err := tw.Write([]byte(dockerfile)); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // validImageRef accepts a Docker image reference (optionally registry host
@@ -524,6 +619,27 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	// The other desktop's image is built in the background at startup, so
+	// that by the time somebody asks for a KDE container it is there.
+	go func() {
+		net, err := d.ownNetwork()
+		if err != nil {
+			return
+		}
+		src, err := d.source(net)
+		if err != nil {
+			return
+		}
+		base, err := chooseImage(src, d.imageExists)
+		if err != nil || !d.imageExists(kdeImageTag) {
+			if err == nil {
+				if err := d.buildImage(kdeImageTag, base, kdeDockerfile); err != nil {
+					log.Printf("building %s in the background failed (it will be built on request): %v", kdeImageTag, err)
+				}
+			}
+		}
+	}()
+
 	mux.HandleFunc("GET /health", withAuth(handleHealth(d)))
 	mux.HandleFunc("POST /containers", withAuth(handleCreate(d)))
 	mux.HandleFunc("DELETE /containers/{id}", withAuth(handleDelete(d)))
@@ -623,12 +739,19 @@ func handleCreate(d *dockerClient) apiHandler {
 			return err
 		}
 		// The caller may ask for another image of the same app — the backend
-		// built with another desktop (Xfce, KDE). Only an image the daemon
-		// knows is used; anything else falls back to the template's.
-		if want := strings.TrimSpace(req.Image); want != "" && validImageRef(want) && d.imageExists(want) {
+		// with another desktop (Xfce, KDE). An image that does not exist yet
+		// is built here, from the template's own image, so asking for a
+		// desktop is all it takes (the first time takes a few minutes).
+		if want := strings.TrimSpace(req.Image); want != "" {
+			if !validImageRef(want) {
+				return fmt.Errorf("%w: invalid image reference", errBadRequest)
+			}
+			if !d.imageExists(want) {
+				if err := d.buildImage(want, image, kdeDockerfile); err != nil {
+					return err
+				}
+			}
 			image = want
-		} else if want != "" {
-			log.Printf("image %q is not available; creating from the template's image instead", want)
 		}
 
 		// Copy-on-write: same image (shared read-only layers) plus a thin
