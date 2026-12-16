@@ -146,6 +146,20 @@
   text-overflow: ellipsis;
 }
 
+/* Terminal status reason (the prompt above it is never replaced) */
+.task-detail {
+  font-size: 10px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.48);
+  word-wrap: break-word;
+  max-height: 42px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.task-detail.status-broken { color: rgba(229, 120, 110, 0.85); }
+.task-detail.status-completed { color: rgba(95, 211, 160, 0.8); }
+
 /* Session window icon for opening session window - made more transparent */
 .task-session-window-icon {
   width: 16px;

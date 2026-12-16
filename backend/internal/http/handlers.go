@@ -307,13 +307,18 @@ func TaskCancelHandler(w http.ResponseWriter, r *http.Request) {
 		thinkingLevel := ""
 		engineName := ""
 		engineVersion := ""
+		message, detail := "", ""
 		if t, ok := task.GetTask(taskID); ok {
 			modelName = t.Model
 			thinkingLevel = t.ThinkingLevel
 			engineName = t.ExecutionEngine
 			engineVersion = t.ExecutionEngineVersion
+			message, detail = t.Message, t.Detail
 		}
-		websocket.SendTaskUpdate(taskID, "canceled", "Task canceled by user", modelName, thinkingLevel, engineName, engineVersion)
+		if detail == "" {
+			detail = "Task canceled by user"
+		}
+		websocket.SendTaskUpdate(taskID, "canceled", message, detail, modelName, thinkingLevel, engineName, engineVersion)
 	}
 
 	var response []map[string]interface{}

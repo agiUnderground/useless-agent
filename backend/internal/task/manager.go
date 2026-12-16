@@ -129,8 +129,18 @@ func UpdateTaskStatus(taskID, status, message string) {
 		return
 	}
 	t.Status = status
+	// The message shown on a task card is always the user's prompt. A message
+	// that comes with a terminal status is the reason/summary and is kept as
+	// the task's detail; progress messages of non-terminal updates may still
+	// replace the message (legacy engines).
 	if message != "" {
-		t.Message = message
+		if isTerminalStatus(status) {
+			if message != t.Message {
+				t.Detail = message
+			}
+		} else {
+			t.Message = message
+		}
 	}
 	snapshot := *t
 	managerMutex.Unlock()
@@ -140,6 +150,7 @@ func UpdateTaskStatus(taskID, status, message string) {
 		"taskId":                 snapshot.ID,
 		"status":                 snapshot.Status,
 		"message":                snapshot.Message,
+		"detail":                 snapshot.Detail,
 		"model":                  snapshot.Model,
 		"executionEngine":        snapshot.ExecutionEngine,
 		"executionEngineVersion": snapshot.ExecutionEngineVersion,
@@ -186,12 +197,15 @@ func CancelTask(taskID string) bool {
 	if cancelFn != nil {
 		cancelFn()
 	}
+	snapshot.Detail = "Task canceled by user"
+	t.Detail = snapshot.Detail
 
 	SendTaskUpdate(&snapshot)
 	BroadcastExecutionEngineUpdate("taskUpdate", map[string]interface{}{
 		"taskId":                 snapshot.ID,
 		"status":                 StatusCanceled,
-		"message":                "Task canceled by user",
+		"message":                snapshot.Message,
+		"detail":                 snapshot.Detail,
 		"model":                  snapshot.Model,
 		"executionEngine":        snapshot.ExecutionEngine,
 		"executionEngineVersion": snapshot.ExecutionEngineVersion,
@@ -316,7 +330,7 @@ func CreateContext() (context.Context, context.CancelFunc) {
 
 // SendTaskUpdate sends a task update via WebSocket.
 func SendTaskUpdate(t *Task) {
-	websocket.SendTaskUpdate(t.ID, t.Status, t.Message, t.Model, t.ThinkingLevel, t.ExecutionEngine, t.ExecutionEngineVersion)
+	websocket.SendTaskUpdate(t.ID, t.Status, t.Message, t.Detail, t.Model, t.ThinkingLevel, t.ExecutionEngine, t.ExecutionEngineVersion)
 }
 
 // AddUserAssistMessage adds a user-assist message for a task.

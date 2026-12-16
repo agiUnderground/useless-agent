@@ -4,6 +4,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Live updates above the viewport must not move what the user is looking at. */
+  overflow-anchor: none;
   padding: 0 30px 24px 0;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
@@ -234,7 +236,7 @@
 
 /* ---- Frame and entropy ------------------------------------------------- */
 
-.cs-frame { position: relative; width: 100%; background: #000; border-radius: 3px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); }
+.cs-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 230px; background: #000; border-radius: 3px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); }
 .cs-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .cs-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cs-box rect { fill: rgba(255, 255, 255, 0.02); stroke-width: 2; vector-effect: non-scaling-stroke; }
@@ -248,7 +250,7 @@
 
 /* ---- Graph ------------------------------------------------------------- */
 
-.cs-graph { display: block; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; }
+.cs-graph { display: block; width: 100%; height: auto; max-height: 250px; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; }
 .cs-gedge line { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; }
 .cs-gedge.is-mid line { stroke: rgba(255, 255, 255, 0.32); }
 .cs-gedge.is-strong line { stroke: rgba(95, 211, 160, 0.6); stroke-width: 1.6; }

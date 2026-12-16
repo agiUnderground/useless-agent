@@ -46,6 +46,7 @@ interface ExecutionTask {
   id: string;
   status: string;
   message: string;
+  detail?: string;
   model?: string;
   createdAt?: string;
   subtasks: ExecutionSubtask[];
@@ -124,6 +125,7 @@ const normalizeFetchedState = (data: any): ExecutionEngineState => {
       id,
       status: String(raw?.status ?? raw?.Status ?? 'in-the-queue'),
       message: String(raw?.message ?? raw?.Message ?? ''),
+      detail: raw?.detail ? String(raw.detail) : undefined,
       model: raw?.model ?? raw?.Model ?? undefined,
       createdAt: raw?.createdAt ?? raw?.CreatedAt ?? undefined,
       subtasks: (subtasksByTask[id] ?? []).map((st: any) => normalizeSubtask(st))
@@ -207,6 +209,7 @@ const applyTaskUpdate = (
       ...existing,
       status: status || existing.status,
       message: payload?.message || existing.message,
+      detail: payload?.detail || existing.detail,
       model: payload?.model || existing.model
     };
   } else {

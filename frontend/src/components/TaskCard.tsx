@@ -5,6 +5,7 @@ interface Task {
   id: string;
   status: string;
   message: string;
+  detail?: string; // why a task broke or what it did; the message stays the prompt
   model?: string;
   thinkingLevel?: string;
   sessionId?: string;
@@ -226,6 +227,9 @@ const TaskCard: React.FC<TaskCardProps> = ({
       
       {/* Task message */}
       <div className="task-message">{displayMessage}</div>
+      {task.detail && (
+        <div className={`task-detail status-${task.status}`} title={task.detail}>{task.detail}</div>
+      )}
       
       {/* Timer for in-progress and queued tasks */}
       {showTimer && (

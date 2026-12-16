@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CONFIG } from '../config';
 import {
   CSChainItem,
@@ -11,7 +11,6 @@ import {
   CSInstance,
   CSProber,
   CSSnapshot,
-  CSTimelineEvent,
   conceptColor,
   fmtAge,
   fmtCount,
@@ -39,6 +38,10 @@ interface ConceptSpacePanelProps {
   busy: boolean;
   onObserve: (concept?: string) => void;
 }
+
+// Virtual size of the concept graph (scaled to the column by its viewBox).
+const GRAPH_W = 480;
+const GRAPH_H = 250;
 
 const STATUS_CLASS: Record<string, string> = {
   satisfied: 'is-ok',
@@ -143,46 +146,37 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
   const [graph, setGraph] = useState<CSGraph | null>(null);
   const [detail, setDetail] = useState<CSConceptDetail | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
-  const [frameVersion, setFrameVersion] = useState(0);
-  const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
-  const graphRef = useRef<SVGSVGElement>(null);
-  const [graphSize, setGraphSize] = useState<{ w: number; h: number }>({ w: 520, h: 320 });
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [frameBox, setFrameBox] = useState<{ w: number; h: number }>({ w: 640, h: 360 });
+  // The frame image is preloaded before it replaces the visible one so the
+  // panel's layout never collapses and shifts while the engine is running.
+  const [shownFrameUrl, setShownFrameUrl] = useState<string | null>(null);
 
   const targetHost = sessionIp || sessionId || null;
   const frame = snapshot?.frame;
-  const frameId = frame?.id ?? 0;
   const frameUrl = useMemo(() => {
-    if (!targetHost) return null;
-    return `${CONFIG.getHttpUrl(targetHost, '/concept-space/frame')}?id=${frameId}&v=${frameVersion}`;
-  }, [targetHost, frameId, frameVersion]);
+    if (!targetHost || !frame || !frame.id) return null;
+    return `${CONFIG.getHttpUrl(targetHost, '/concept-space/frame')}?id=${frame.id}&at=${encodeURIComponent(frame.at)}`;
+  }, [targetHost, frame?.id, frame?.at]);
 
-  // Reload the frame image whenever the engine reports a new observation.
   useEffect(() => {
-    if (!snapshot || !frame) return;
-    setFrameVersion(v => v + 1);
-  }, [frameId, snapshot?.task?.phase, frame?.evidence]);
-
-  // Observe container sizes for responsive SVG.
-  useEffect(() => {
-    if (!isOpen) return;
-    const update = () => {
-      if (frameRef.current) {
-        const r = frameRef.current.getBoundingClientRect();
-        if (r.width > 0) setFrameBox({ w: r.width, h: Math.max(120, (r.width * 9) / 16) });
-      }
-      if (graphRef.current) {
-        const r = graphRef.current.getBoundingClientRect();
-        if (r.width > 0) setGraphSize({ w: r.width, h: Math.max(220, r.height) });
-      }
+    if (!frameUrl) return;
+    let cancelled = false;
+    const image = new Image();
+    image.onload = () => {
+      if (!cancelled) setShownFrameUrl(frameUrl);
     };
-    update();
-    const ro = new ResizeObserver(update);
-    if (frameRef.current) ro.observe(frameRef.current);
-    if (graphRef.current) ro.observe(graphRef.current);
-    return () => ro.disconnect();
-  }, [isOpen]);
+    image.src = frameUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [frameUrl]);
+
+  // Reset per-session state when the session changes.
+  useEffect(() => {
+    setSelectedConcept(null);
+    setGraph(null);
+    setDetail(null);
+    setShownFrameUrl(null);
+  }, [sessionId, sessionIp]);
 
   const rootConcept = selectedConcept ?? snapshot?.task?.target?.conceptId ?? null;
 
@@ -209,7 +203,10 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
     void loadGraph();
   }, [isOpen, loadGraph, snapshot?.task?.phase, snapshot?.task?.outcome]);
 
-  const layout = useMemo(() => graph ? layoutGraph(graph, graphSize.w, graphSize.h, selectedConcept) : null, [graph, graphSize, selectedConcept]);
+  // The graph is laid out once in a fixed virtual box; the SVG viewBox
+  // scales it to the column width, so no size observation (and no layout
+  // feedback loop) is needed.
+  const layout = useMemo(() => graph ? layoutGraph(graph, GRAPH_W, GRAPH_H, selectedConcept) : null, [graph, selectedConcept]);
 
   const onScreen = snapshot?.onScreen ?? [];
   const task = snapshot?.task;
@@ -227,17 +224,10 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
     return m;
   }, [graph]);
 
-  const overlayRects = useMemo(() => {
-    if (!frame || !imgSize) return [];
-    const sx = frame.width / imgSize.w;
-    const sy = frame.height / imgSize.h;
-    return onScreen.map(inst => ({ inst, rect: scaleRect(inst.rect, sx, sy) }));
-  }, [frame, imgSize, onScreen]);
-
-  const entropyCells = useMemo(() => {
-    if (!frame || !entropy) return [];
-    return entropy.cells.map(c => ({ cell: c, rect: scaleRect(c.rect, frame.width / 1920, frame.height / 1080) }));
-  }, [frame, entropy]);
+  // The overlay is drawn in frame coordinates (viewBox = frame size), so no
+  // measured scaling is needed either.
+  const overlayRects = useMemo(() => onScreen.map(inst => ({ inst, rect: inst.rect })), [onScreen]);
+  const entropyCells = useMemo(() => (entropy ? entropy.cells.map(c => ({ cell: c, rect: c.rect })) : []), [entropy]);
 
   // Reset per-session state when the session changes.
   useEffect(() => {
@@ -396,12 +386,12 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
         <div className="cs-col">
           {/* ---- Frame ----------------------------------------------------- */}
           <Section title="Last observation" meta={frame ? `${frame.width}×${frame.height} · ${fmtCount(frame.pixelsProbed)} of ${fmtCount(frame.pixelsTotal)} px probed (${(frame.probedShare * 100).toFixed(2)}%) · entropy ${frame.entropy.toFixed(3)} · ${frame.evidence} evidence` : 'no frame yet'}>
-            <div className="cs-frame" ref={frameRef} style={{ aspectRatio: '16 / 9' }}>
-              {frameUrl ? (
-                <img src={frameUrl} alt="Observed screen" onLoad={e => { const im = e.currentTarget; setImgSize({ w: im.naturalWidth, h: im.naturalHeight }); }} />
+            <div className="cs-frame">
+              {shownFrameUrl ? (
+                <img src={shownFrameUrl} alt="Observed screen" />
               ) : <div className="cs-muted">no frame</div>}
-              {frame && imgSize && (
-                <svg className="cs-overlay" viewBox={`0 0 ${imgSize.w} ${imgSize.h}`} preserveAspectRatio="none">
+              {frame && (
+                <svg className="cs-overlay" viewBox={`0 0 ${frame.width} ${frame.height}`} preserveAspectRatio="none">
                   {entropyCells.map(({ cell, rect }) => (
                     <rect key={cell.index} x={rect.x0} y={rect.y0} width={Math.max(1, rect.x1 - rect.x0)} height={Math.max(1, rect.y1 - rect.y0)}
                       className={`cs-entropy-cell ${cell.spike ? 'is-spike' : ''}`} opacity={Math.min(0.75, 0.08 + cell.changed)} />
@@ -480,7 +470,7 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
 
           {/* ---- Connections ------------------------------------------------- */}
           <Section title="Connections between concepts" meta={rootConcept ? `around ${shortConcept(rootConcept)} · click a concept to inspect it` : 'neighborhood of the target'}>
-            <svg ref={graphRef} className="cs-graph" width="100%" height={graphSize.h}>
+            <svg className="cs-graph" viewBox={`0 0 ${GRAPH_W} ${GRAPH_H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Concept graph">
               {layout && (
                 <>
                   {layout.edges.map(e => (

@@ -35,10 +35,8 @@ const snapshot = normalizeSnapshot({
   beliefs: [{ kind: 'stat', key: 'panel.top', p: 1, pBase: 0 }]
 });
 
-// jsdom has no ResizeObserver; the panel fetches the concept graph on mount,
-// which must never reach the network from a unit test.
-class RO { observe() {} unobserve() {} disconnect() {} }
-(globalThis as any).ResizeObserver = RO;
+// The panel fetches the concept graph on mount, which must never reach the
+// network from a unit test.
 vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
 // vitest runs without globals here, so testing-library does not clean up by itself.
 afterEach(cleanup);

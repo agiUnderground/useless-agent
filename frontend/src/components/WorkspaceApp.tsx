@@ -37,6 +37,7 @@ interface Task {
   id: string;
   status: string;
   message: string;
+  detail?: string; // terminal status reason/summary; the message stays the user's prompt
   model?: string;
   thinkingLevel?: string;
   executionEngine?: string;
@@ -1166,6 +1167,7 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
           const taskId = taskData.taskId || data.taskId;
           const taskStatus = taskData.status || data.status;
           const taskMessage = taskData.message || data.message;
+          const taskDetail = taskData.detail || data.detail;
           const taskModel = taskData.model || data.model;
           const taskThinkingLevel = taskData.thinkingLevel || data.thinkingLevel;
           const taskExecutionEngine = taskData.executionEngine || data.executionEngine;
@@ -1206,6 +1208,7 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
                       ...t,
                       status: taskStatus,
                       completedAt: completionTime,
+                      detail: taskDetail || t.detail,
                       model: taskModel || t.model,
                       thinkingLevel: taskThinkingLevel || t.thinkingLevel,
                       executionEngine: taskExecutionEngine || t.executionEngine,
@@ -1483,8 +1486,9 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
             const taskId = taskData.taskId || data.taskId;
             const taskStatus = taskData.status || data.status;
             const taskMessage = taskData.message || data.message;
-            
-            if (!taskId || !taskStatus) {
+          const taskDetail = taskData.detail || data.detail;
+
+          if (!taskId || !taskStatus) {
               console.error('Invalid task update received:', data);
               return;
             }
@@ -1515,7 +1519,7 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
                 
                 const updatedTasks = prevTasks.map(t =>
                   t.id === taskId
-                    ? { ...t, status: taskStatus, completedAt: completionTime }
+                    ? { ...t, status: taskStatus, completedAt: completionTime, detail: taskDetail || t.detail }
                     : t
                 );
                 
