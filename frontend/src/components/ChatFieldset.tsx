@@ -146,8 +146,11 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       stream.getTracks().forEach((t) => t.stop());
     } catch (e) {
       const blocked = e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+      const noDevice = e instanceof DOMException && e.name === 'NotFoundError';
       alert(
-        blocked
+        noDevice
+          ? 'The browser finds no microphone on this machine (Firefox needs PulseAudio/PipeWire and an input device): check about:support → Media, or use a browser on a machine that has a microphone.'
+          : blocked
           ? 'Microphone access is blocked for this site and the browser will not ask again: click the permissions icon at the left of the address bar, allow the microphone, and reload.'
           : 'Microphone access failed: ' + (e instanceof Error ? e.message : String(e)),
       );
