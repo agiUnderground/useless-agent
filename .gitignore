@@ -124,6 +124,10 @@ vendor/
 # Go build cache
 .cache
 
+# Go binaries built on the host (the real ones are built inside Docker)
+/backend/server
+/docker-controller/docker-controller
+
 # Go modules
 go.sum
 
