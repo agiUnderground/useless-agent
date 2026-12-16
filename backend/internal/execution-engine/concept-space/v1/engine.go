@@ -1507,12 +1507,16 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	actStart = time.Now()
 
 	exps := r.expectations(res, plan, inst)
-	if plan.Primitive == "act.run" && plan.Params["verify"] == "exit" {
-		// The command's exit status is the confirmation.
-		exps = []*ExpectationState{{ConceptID: "change", ConceptName: "command succeeded", MinMs: 0, MaxMs: 500}}
+	exitVerified := plan.Primitive == "act.run" && plan.Params["verify"] == "exit"
+	if exitVerified {
+		// The command's exit status is the confirmation: nothing to wait for.
+		name := "command exited 0"
 		if c, ok := r.s.graph.Get("change"); ok {
-			exps[0].ConceptName = c.Name + " (command exited 0)"
+			name = c.Name + " (command exited 0)"
 		}
+		e := &ExpectationState{ConceptID: "change", ConceptName: name, MinMs: 0, MaxMs: 500, Status: "met", ActualMs: time.Since(actStart).Milliseconds(), Posterior: 1}
+		r.event("met", e.ConceptID, "", name, e.MinMs, e.MaxMs, e.ActualMs)
+		exps = []*ExpectationState{e}
 	}
 	r.ep.Expectations = exps
 	r.setPhase(PhaseVerify)
@@ -1527,7 +1531,7 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		r.event("expect", exps[i].ConceptID, "", what, exps[i].MinMs, exps[i].MaxMs, 0)
 	}
 	r.subtask(4, "Verify "+strings.Join(names, ", "), true, nil)
-	met := r.verify(ctx, res, exps, inst, actStart)
+	met := exitVerified || r.verify(ctx, res, exps, inst, actStart)
 	if met {
 		att.Outcome = "met"
 		for _, e := range exps {
