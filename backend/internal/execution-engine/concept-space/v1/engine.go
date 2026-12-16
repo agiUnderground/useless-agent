@@ -1768,7 +1768,7 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 			// it popped up. Structures that were there before (a tray that
 			// happens to look like a menu) do not confirm anything.
 			fresh := (r.s.graph.IsA(e.ConceptID, CWindow) || r.s.graph.IsA(e.ConceptID, CMenu)) && !e.Gone
-			if fresh && e.Polls < 12 {
+			if fresh && e.Polls < 2 {
 				var desc []string
 				for _, c := range candidates {
 					desc = append(desc, fmt.Sprintf("%+v p=%.2f id=%v menu=%v before=%v", c.Rect, c.Posterior, c.Identified, r.looksLikeMenu(ev, c.Rect), r.existedBefore(c.Rect)))
