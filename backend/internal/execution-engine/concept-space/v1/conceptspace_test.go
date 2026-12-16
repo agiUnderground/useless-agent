@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,8 +90,45 @@ func TestSeedGraph(t *testing.T) {
 	if anchors := g.AnchorConcepts(CApplicationsButton); len(anchors) != 2 || anchors[0] != CApplicationsButton || anchors[1] != CPanelButton {
 		t.Fatalf("anchors = %v", anchors)
 	}
-	if anchors := g.AnchorConcepts("desktop.button"); len(anchors) != 1 || anchors[0] != CPanelButton {
+	if anchors := g.AnchorConcepts("desktop.button"); len(anchors) != 2 || anchors[0] != CPanelButton || anchors[1] != "desktop.window-button" {
 		t.Fatalf("general concept must borrow subclass probers: %v", anchors)
+	}
+	for _, id := range []string{"program", "process", "desktop.file-manager", "desktop.terminal", "desktop.web-browser", "desktop.launcher",
+		"desktop.context-menu", "desktop.dropdown", "desktop.window-content", "desktop.window-title", "desktop.window-border", "desktop.dialog",
+		"mouse", "mouse.button.left", "mouse.wheel", "coordinate", "background", "desktop.wallpaper", "state.running", "state.open", "state.closed",
+		"act.open", "act.close", "act.minimize", "act.maximize", "act.right-click", "act.double-click", "act.drag", "act.scroll",
+		"color.black", "color.white", "color.grey", "color.red", "color.blue"} {
+		if _, ok := g.Get(id); !ok {
+			t.Errorf("concept %q missing", id)
+		}
+	}
+	// A file manager is a program, a program needs an operating system and is
+	// started by opening it; a running program is a process.
+	if !g.IsA("desktop.file-manager", "program") || !g.IsA("desktop.file-manager", "not-physical") || !g.IsA("process", "not-physical") {
+		t.Fatal("programs and processes must be linked into the concept space")
+	}
+	for _, want := range []struct{ from, rel, to string }{
+		{"program", RelRequires, "operating-system"}, {"program", RelAffords, "act.open"}, {"process", RelRequires, "program"},
+		{"act.open", RelMeans, "act.click"}, {"act.close", RelMeans, "act.key"}, {"act.close", RelMeans, "act.click"},
+		{"act.open", RelCauses, "state.open"}, {"act.close", RelCauses, "state.closed"},
+		{"act.click", RelUses, "mouse.button.left"}, {"act.right-click", RelUses, "mouse.button.right"}, {"act.scroll", RelUses, "mouse.wheel"},
+		{"mouse", RelCauses, "desktop.cursor"}, {"desktop.cursor", RelHasCoordinate, "coordinate"},
+		{"desktop.context-menu", RelIsA, "desktop.menu"}, {"desktop.window", RelHasPart, "desktop.window-content"},
+		{"desktop.window-header", RelHasPart, "desktop.window-title"}, {"desktop", RelIsA, "background"},
+		{"desktop.panel", RelHasColor, "color.grey"}, {"color.white", RelIsA, "color"},
+	} {
+		found := false
+		for _, e := range g.Out(want.from, want.rel) {
+			if e.To == want.to {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing edge %s -%s-> %s", want.from, want.rel, want.to)
+		}
+	}
+	if c, _ := g.Get("color.red"); c.Attributes["rgb"] != "#e02020" {
+		t.Fatalf("color.red attributes = %v", c.Attributes)
 	}
 }
 
@@ -168,15 +207,31 @@ func TestMenuProberSequentialConfirmation(t *testing.T) {
 	obs := NewObservation(2, after, prev)
 	obs.Hint = Rect{X0: 0, Y0: 23, X1: 720, Y1: 730}
 	evs := probe(t, &menuProber{}, obs, Scope{})
-	if len(evs) != 1 || evs[0].Conf < 0.8 {
+	var menu *Evidence
+	for _, e := range evs {
+		if e.ConceptID == "desktop.menu" {
+			menu = e
+		}
+	}
+	if menu == nil || menu.Conf < 0.8 {
 		t.Fatalf("menu = %+v", evs)
 	}
-	tv, ok := evs[0].Details["test"].(TestView)
+	tv, ok := menu.Details["test"].(TestView)
 	if !ok || tv.Status != "confirmed" || tv.N == 0 {
-		t.Fatalf("sequential test = %+v", evs[0].Details)
+		t.Fatalf("sequential test = %+v", menu.Details)
 	}
-	if r := evs[0].Rect; r.X0 > 10 || r.Y0 > 40 || r.X1 < 480 || r.Y1 < 500 {
+	if r := menu.Rect; r.X0 > 10 || r.Y0 > 40 || r.X1 < 480 || r.Y1 < 500 {
 		t.Fatalf("menu rect = %+v", r)
+	}
+	// The lines of the menu are recognized as text from pixels.
+	labels := 0
+	for _, e := range evs {
+		if e.ConceptID == "desktop.label" {
+			labels++
+		}
+	}
+	if labels < 6 {
+		t.Fatalf("menu lines = %d", labels)
 	}
 	if reads := obs.PixelsProbed(); reads > 6000 {
 		t.Fatalf("menu prober read %d pixels", reads)
@@ -231,12 +286,17 @@ func TestEvaluatorApplicationsButton(t *testing.T) {
 type fakeReporter struct {
 	status   string
 	message  string
+	detail   string
 	subtasks map[int]string
 	snaps    []*Snapshot
 }
 
+// UpdateTaskStatus mirrors the host: a terminal message is the reason/detail.
 func (f *fakeReporter) UpdateTaskStatus(taskID, status, message string) {
 	f.status, f.message = status, message
+	if status == executionengine.StatusCompleted || status == executionengine.StatusBroken || status == executionengine.StatusCanceled {
+		f.detail = message
+	}
 }
 func (f *fakeReporter) UpdateSubtask(taskID string, id int, desc string, active bool, actions []map[string]interface{}) {
 	if f.subtasks == nil {
@@ -257,17 +317,41 @@ func (f *fakeReporter) CleanupUserAssist(taskID string)            {}
 
 // fakeActuator records actions.
 type fakeActuator struct {
-	clicks [][2]int
-	err    error
+	clicks      [][2]int
+	rightClicks [][2]int
+	doubleClick [][2]int
+	keys        []string
+	moves       [][2]int
+	typed       []string
+	err         error
 }
 
 func (a *fakeActuator) Click(ctx context.Context, x, y int) error {
 	a.clicks = append(a.clicks, [2]int{x, y})
 	return a.err
 }
-func (a *fakeActuator) MoveTo(ctx context.Context, x, y int) error      { return nil }
-func (a *fakeActuator) TypeText(ctx context.Context, text string) error { return nil }
-func (a *fakeActuator) TapKey(ctx context.Context, key string) error    { return nil }
+func (a *fakeActuator) DoubleClick(ctx context.Context, x, y int) error {
+	a.doubleClick = append(a.doubleClick, [2]int{x, y})
+	return a.err
+}
+func (a *fakeActuator) RightClick(ctx context.Context, x, y int) error {
+	a.rightClicks = append(a.rightClicks, [2]int{x, y})
+	return a.err
+}
+func (a *fakeActuator) MoveTo(ctx context.Context, x, y int) error {
+	a.moves = append(a.moves, [2]int{x, y})
+	return a.err
+}
+func (a *fakeActuator) TypeText(ctx context.Context, text string) error {
+	a.typed = append(a.typed, text)
+	return a.err
+}
+func (a *fakeActuator) TapKey(ctx context.Context, key string, mods []string) error {
+	a.keys = append(a.keys, strings.Join(append(append([]string{}, mods...), key), "+"))
+	return a.err
+}
+func (a *fakeActuator) Scroll(ctx context.Context, x, y, amount int) error   { return a.err }
+func (a *fakeActuator) DragTo(ctx context.Context, x, y, toX, toY int) error { return a.err }
 
 // frameSource serves frames in order; the last one repeats.
 type frameSource struct{ frames []image.Image }
@@ -300,8 +384,12 @@ func TestRunnerClicksApplicationsButton(t *testing.T) {
 		t.Fatalf("clicks = %v", act.clicks)
 	}
 	ep := r.Episode()
-	if ep.Target == nil || ep.Target.ConceptID != CApplicationsButton || ep.Target.ActionID != CAbstractActClick || ep.Target.By != "local" {
+	if ep.Target == nil || ep.Target.ConceptID != CApplicationsButton || ep.Target.ActionID != "act.open" || ep.Target.By != "local" {
 		t.Fatalf("target = %+v", ep.Target)
+	}
+	// The goal "open" was reached through the graph's way for it: a click.
+	if len(ep.Plans) != 1 || ep.Plans[0].Primitive != CAbstractActClick || ep.Attempts[0].ActionID != CAbstractActClick {
+		t.Fatalf("plans = %+v attempts = %+v", ep.Plans, ep.Attempts)
 	}
 	if len(ep.Expectations) != 1 || ep.Expectations[0].Status != "met" || ep.Expectations[0].ConceptID != CMenu {
 		t.Fatalf("expectations = %+v", ep.Expectations)
@@ -415,23 +503,99 @@ func TestResolveLocal(t *testing.T) {
 	g := SeedGraph()
 	cases := []struct {
 		text, concept, action string
+		key, textParam        string
 	}{
-		{"open applications menu", CApplicationsButton, CAbstractActClick},
-		{"click the applications button", CApplicationsButton, CAbstractActClick},
-		{"press the start menu please", CApplicationsButton, CAbstractActClick},
-		{"Click on Linux", "linux", CAbstractActClick},
+		{"open applications menu", CApplicationsButton, "act.open", "", ""},
+		{"click the applications button", CApplicationsButton, CAbstractActClick, "", ""},
+		{"press the start menu please", CApplicationsButton, CAbstractActClick, "", ""},
+		{"Click on Linux", "linux", CAbstractActClick, "", ""},
+		{"close a menu", CMenu, "act.close", "", ""},
+		{"close the window", CWindow, "act.close", "", ""},
+		{"minimize the window", CWindow, "act.minimize", "", ""},
+		{"maximize the window", CWindow, "act.maximize", "", ""},
+		{"right click the icon", CIcon, "act.right-click", "", ""},
+		{"double click the home icon", CIcon, "act.double-click", "", ""},
+		{"show the file manager", "desktop.file-manager", "act.open", "", ""},
+		{"launch the terminal", "desktop.terminal", "act.open", "", ""},
+		{"type hello in the terminal", "desktop.terminal", "act.type", "", "hello"},
+		{"type 'hello world' in the search box", "desktop.text-field", "act.type", "", "hello world"},
+		{"press escape", "display", "act.key", "esc", ""},
+		{"press ctrl+c", "display", "act.key", "c", ""},
+		{"hit alt+f4", "display", "act.key", "f4", ""},
+		{"press enter", "display", "act.key", "enter", ""},
+		{"scroll down", "display", "act.scroll", "", ""},
+		{"move the mouse to the menu", CMenu, "act.move", "", ""},
+		{"dismiss the context menu", "desktop.context-menu", "act.close", "", ""},
 	}
 	for _, c := range cases {
 		res := ResolveLocal(g, c.text)
 		if res == nil || res.ConceptID != c.concept || res.ActionID != c.action {
 			t.Errorf("%q → %+v, want %s/%s", c.text, res, c.concept, c.action)
+			continue
+		}
+		if key, _ := res.Params["key"].(string); key != c.key {
+			t.Errorf("%q key = %q, want %q", c.text, key, c.key)
+		}
+		if tp, _ := res.Params["text"].(string); tp != c.textParam {
+			t.Errorf("%q text = %q, want %q", c.text, tp, c.textParam)
+		}
+	}
+	if res := ResolveLocal(g, "press ctrl+c"); res != nil {
+		if mods, _ := res.Params["mods"].([]string); len(mods) != 1 || mods[0] != "ctrl" {
+			t.Errorf("mods = %v", mods)
 		}
 	}
 	if res := ResolveLocal(g, "write a poem about the sea"); res != nil {
 		t.Errorf("unrelated request resolved: %+v", res)
 	}
+	// Typing into nothing in particular is only accepted with a quoted text.
+	if res := ResolveLocal(g, "type hello"); res != nil {
+		t.Errorf("unfocused typing without quotes resolved: %+v", res)
+	}
+	if res := ResolveLocal(g, `type "hello"`); res == nil || res.ActionID != "act.type" || res.Params["text"] != "hello" {
+		t.Errorf("quoted typing must resolve: %+v", res)
+	}
 	if res := ResolveLocal(g, ""); res != nil {
 		t.Errorf("empty request resolved: %+v", res)
+	}
+}
+
+func TestPlans(t *testing.T) {
+	s := newTestSpace(t)
+	menu := s.Plans("act.close", CMenu)
+	if len(menu) != 2 || menu[0].Primitive != "act.key" || menu[0].Params["key"] != "esc" || menu[1].Params["where"] != "outside" {
+		t.Fatalf("closing a menu: %+v", menu)
+	}
+	win := s.Plans("act.close", CWindow)
+	if len(win) != 2 || win[0].Primitive != "act.click" || win[0].Params["target"] != "desktop.window-button.close" || win[1].Params["key"] != "alt+f4" {
+		t.Fatalf("closing a window: %+v", win)
+	}
+	// Opening the applications button: only the generic way (click); the
+	// double-click way is written for icons only.
+	if p := s.Plans("act.open", CApplicationsButton); len(p) != 1 || p[0].Primitive != "act.click" {
+		t.Fatalf("opening the applications button: %+v", p)
+	}
+	// Opening an icon: the way written for icons comes before the generic one.
+	if p := s.Plans("act.open", CIcon); len(p) != 2 || p[0].Primitive != "act.double-click" || p[1].Primitive != "act.click" {
+		t.Fatalf("opening an icon: %+v", p)
+	}
+	if p := s.Plans(CAbstractActClick, CWindow); len(p) != 1 || p[0].Primitive != CAbstractActClick || p[0].P != 1 {
+		t.Fatalf("a primitive is its own plan: %+v", p)
+	}
+	if p := s.Plans("act.minimize", CWindow); len(p) != 1 || p[0].Params["target"] != "desktop.window-button.minimize" {
+		t.Fatalf("minimizing a window: %+v", p)
+	}
+	// Ways that need a concept that is not on screen are skipped at run time.
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t", Request: "open the file manager", NoSentinel: true})
+	res := &Resolution{ConceptID: "desktop.file-manager", ActionID: "act.open"}
+	usable := r.usablePlans(s.Plans("act.open", "desktop.file-manager"), res)
+	for _, p := range usable {
+		if p.Requires != "" {
+			t.Fatalf("way needing %s must be skipped while it is absent: %+v", p.Requires, usable)
+		}
+	}
+	if len(usable) == 0 {
+		t.Fatalf("the generic way must remain: %+v", s.Plans("act.open", "desktop.file-manager"))
 	}
 }
 
@@ -636,5 +800,189 @@ func TestSentinelEntropyReportAndTuning(t *testing.T) {
 	sent.AddFocus("menu-area", Rect{0, 27, 520, 540}, time.Millisecond)
 	if foci := sent.Foci(); len(foci) != 1 {
 		t.Fatalf("foci = %+v", foci)
+	}
+}
+
+func TestStaticMenuRecognition(t *testing.T) {
+	s := newTestSpace(t)
+	img := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().withOpenMenu().img
+	obs := s.NewObservation(img, "", image.Pt(960, 540), true, 0)
+	insts := s.NewEvaluator(obs).Evaluate(context.Background(), CMenu, 8)
+	var best *Instance
+	for _, it := range insts {
+		if best == nil || it.Posterior > best.Posterior {
+			best = it
+		}
+	}
+	if best == nil || !best.Identified {
+		for _, it := range insts {
+			t.Logf("candidate %+v p=%.2f identified=%v anchor=%s", it.Rect, it.Posterior, it.Identified, it.Anchor.ProberID)
+		}
+		t.Fatalf("an open menu must be recognized from pixels alone (no frame difference)")
+	}
+	if best.Rect.X0 > 10 || best.Rect.X1 < 150 || best.Rect.Y0 > 40 || best.Rect.Y1 < 280 {
+		t.Fatalf("menu rect = %+v", best.Rect)
+	}
+	if best.Anchor.DetailString("static") != "true" && best.Anchor.ProberID != "pixel.popup" {
+		t.Fatalf("menu must come from the static prober: %+v", best.Anchor)
+	}
+	// A full observation probes a small share of the screen only.
+	if share := float64(obs.PixelsProbed()) / float64(obs.W*obs.H); share > 0.05 {
+		t.Fatalf("probed %.1f%% of the screen", share*100)
+	}
+}
+
+func TestRunnerClosesMenu(t *testing.T) {
+	s := newTestSpace(t)
+	open := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().withOpenMenu().img
+	closed := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().img
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	src := &frameSource{frames: []image.Image{open, closed}}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-close", Request: "close a menu", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.message)
+	}
+	// The way came from the graph: closing a menu is done with the Escape key.
+	if len(act.keys) != 1 || act.keys[0] != "esc" || len(act.clicks) != 0 {
+		t.Fatalf("keys = %v clicks = %v", act.keys, act.clicks)
+	}
+	ep := r.Episode()
+	if ep.Target == nil || ep.Target.ConceptID != CMenu || ep.Target.ActionID != "act.close" {
+		t.Fatalf("target = %+v", ep.Target)
+	}
+	if len(ep.Expectations) != 1 || !ep.Expectations[0].Gone || ep.Expectations[0].Status != "met" {
+		t.Fatalf("expectations = %+v", ep.Expectations)
+	}
+	if len(ep.Plans) != 2 {
+		t.Fatalf("plans = %+v", ep.Plans)
+	}
+}
+
+func TestRunnerClosesWindowThroughItsButton(t *testing.T) {
+	s := newTestSpace(t)
+	win := Rect{400, 200, 1200, 800}
+	before := newSynthScreen(1920, 1080).withWindow(win).img
+	after := newSynthScreen(1920, 1080).img
+	obs := s.NewObservation(before, "", image.Pt(960, 540), true, 0)
+	window := s.NewEvaluator(obs).Evaluate(context.Background(), CWindow, 8)
+	var w *Instance
+	for _, it := range window {
+		if w == nil || it.Posterior > w.Posterior {
+			w = it
+		}
+	}
+	if w == nil || !w.Identified || w.Rect.IoU(win) < 0.8 {
+		t.Fatalf("window not recognized: %+v", w)
+	}
+	headers := s.NewEvaluator(obs).Evaluate(context.Background(), "desktop.window-header", 8)
+	if len(headers) == 0 || !headers[0].Identified || headers[0].Rect.Y1 != win.Y0+28 {
+		t.Fatalf("header = %+v", headers)
+	}
+	closes := s.NewEvaluator(obs).Evaluate(context.Background(), "desktop.window-button.close", 8)
+	var close *Instance
+	for _, it := range closes {
+		if close == nil || it.Posterior > close.Posterior {
+			close = it
+		}
+	}
+	if close == nil || !close.Identified || close.Rect.X1 < win.X1-40 || close.Rect.Y0 != win.Y0 {
+		for _, it := range closes {
+			t.Logf("button %+v p=%.2f ident=%v %s", it.Rect, it.Posterior, it.Identified, it.RejectReason)
+		}
+		t.Fatalf("close button not recognized: %+v", close)
+	}
+	// "close the window": the graph says the way is clicking the close button.
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	src := &frameSource{frames: []image.Image{before, after}}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-win", Request: "close the window", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.message)
+	}
+	if len(act.clicks) != 1 || !close.Rect.ContainsPoint(act.clicks[0][0], act.clicks[0][1]) || len(act.keys) != 0 {
+		t.Fatalf("clicks = %v keys = %v (close button at %+v)", act.clicks, act.keys, close.Rect)
+	}
+	// The summary goes into the task's detail; the card keeps the prompt.
+	if !strings.Contains(rep.detail, "close window") || rep.detail == "close the window" {
+		t.Fatalf("task detail = %q", rep.detail)
+	}
+}
+
+func TestRunnerRightClickOpensContextMenu(t *testing.T) {
+	s := newTestSpace(t)
+	icon := Rect{100, 100, 148, 148}
+	before := newSynthScreen(1920, 1080).withDesktopIcon(icon).img
+	after := newSynthScreen(1920, 1080).withDesktopIcon(icon).img
+	drawMenu(after, Rect{150, 150, 330, 400})
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	src := &frameSource{frames: []image.Image{before, after}}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-ctx", Request: "right click the icon", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.message)
+	}
+	if len(act.rightClicks) != 1 || !icon.ContainsPoint(act.rightClicks[0][0], act.rightClicks[0][1]) {
+		t.Fatalf("right clicks = %v", act.rightClicks)
+	}
+	ep := r.Episode()
+	if ep.Target == nil || ep.Target.ConceptID != CIcon || ep.Target.ActionID != "act.right-click" {
+		t.Fatalf("target = %+v", ep.Target)
+	}
+	if len(ep.Expectations) != 1 || ep.Expectations[0].ConceptID != "desktop.context-menu" || ep.Expectations[0].Status != "met" {
+		t.Fatalf("expectations = %+v", ep.Expectations)
+	}
+}
+
+func TestPersistenceAcrossRestart(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "concept-space.db")
+	s1, err := Open(db, "1920x1080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().img
+	after := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().withMenu().img
+	src := &frameSource{frames: []image.Image{before, after}}
+	rep := &fakeReporter{}
+	r := NewRunner(RunnerDeps{Space: s1, TaskID: "task-p", Request: "open applications menu", Reporter: rep, Actuator: &fakeActuator{}, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.message)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A new process (after "docker compose down" and "up") opens the same file.
+	s2, err := Open(db, "1920x1080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if len(s2.prototypes[CApplicationsButton]) != 1 {
+		t.Fatalf("prototypes lost: %+v", s2.prototypes)
+	}
+	if p := s2.EdgeProb(mustEdge(t, s2, CApplicationsButton, RelRequires, CLabel)); p <= 0.7 {
+		t.Fatalf("learned probability lost: %v", p)
+	}
+	if eps := s2.RecentEpisodes(10); len(eps) != 1 || eps[0].Status != executionengine.StatusCompleted {
+		t.Fatalf("episodes lost: %+v", eps)
+	}
+	if st := s2.envStats["panel.top"]; st < 0.9 {
+		t.Fatalf("environment statistics lost: %v", st)
 	}
 }

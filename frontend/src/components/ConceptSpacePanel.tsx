@@ -12,6 +12,7 @@ import {
   CSProber,
   CSSnapshot,
   conceptColor,
+  describePlan,
   fmtAge,
   fmtCount,
   fmtMs,
@@ -125,7 +126,7 @@ const ExpectationView: React.FC<{ exp: CSExpectation }> = ({ exp }) => (
     <div className="cs-expectation-head">
       <span className={`cs-tag ${STATUS_CLASS[exp.status] ?? ''}`}>{exp.status}</span>
       <span className="cs-chain-concept">{exp.conceptName || shortConcept(exp.conceptId)}</span>
-      <span className="cs-muted">{exp.relation ? `${exp.relation.replace('rel.', '')} of the acted instance` : ''}</span>
+      <span className="cs-muted">{exp.gone ? 'must have disappeared' : exp.relation ? `${exp.relation.replace('rel.', '')} of the acted instance` : ''}</span>
     </div>
     <div className="cs-expectation-window" title={`expected within ${fmtWindow(exp.minMs, exp.maxMs)}`}>
       <div className="cs-window" style={{ left: `${timePosition(exp.minMs, exp.maxMs) * 100}%`, width: `${Math.max(2, (1 - timePosition(exp.minMs, exp.maxMs)) * 100)}%` }} />
@@ -275,7 +276,19 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                   <div className="cs-res-arrow">→</div>
                   <div className="cs-res-step"><div className="cs-label">goal</div><div className="cs-res-value">{task.target.actionName}</div><div className="cs-muted">{task.target.actionId}</div></div>
                   <div className="cs-res-step"><div className="cs-label">resolved by</div><div className="cs-res-value">{task.target.by}</div><div className="cs-muted">p {fmtP(task.target.confidence)}</div></div>
+                  {task.target.params?.key != null && (
+                    <div className="cs-res-step"><div className="cs-label">key</div><div className="cs-res-value">{[...(Array.isArray(task.target.params.mods) ? (task.target.params.mods as string[]) : []), String(task.target.params.key)].join('+')}</div></div>
+                  )}
+                  {task.target.params?.text != null && (
+                    <div className="cs-res-step"><div className="cs-label">text</div><div className="cs-res-value">“{String(task.target.params.text)}”</div></div>
+                  )}
                 </div>
+                {task.plans && task.plans.length > 0 && (
+                  <div className="cs-plans">
+                    <div className="cs-label">ways to reach the goal (from the concept graph, most probable first)</div>
+                    {task.plans.map((pl, i) => <div key={`${pl.goal}:${pl.primitive}:${i}`} className="cs-plan">{describePlan(pl)}</div>)}
+                  </div>
+                )}
                 {task.target.tokens && task.target.tokens.length > 0 && (
                   <div className="cs-tokens">{task.target.tokens.map((t, i) => <span key={`${t}:${i}`} className="cs-token">{t}</span>)}</div>
                 )}

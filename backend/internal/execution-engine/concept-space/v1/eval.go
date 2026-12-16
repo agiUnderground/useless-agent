@@ -222,10 +222,10 @@ func (ev *Evaluator) check(ctx context.Context, inst *Instance, e *Edge) (float6
 	if target.Assumed > 0 {
 		return target.Assumed, nil, StatusAssumed
 	}
-	// A definitional link to a concept that cannot be observed on its own and
-	// has no requirements of its own (e.g. "object requires exist") is
-	// structural: it neither confirms nor refutes the instance.
-	if len(target.Probers) == 0 && len(ev.s.graph.AnchorConcepts(target.ID)) == 0 && len(ev.s.graph.Requirements(target.ID)) == 0 && e.Relation != RelLocated {
+	// A link to a concept that cannot be observed (no prober can propose it,
+	// e.g. "object requires exist" or a window's content area) is structural:
+	// having no evidence for it neither confirms nor refutes the instance.
+	if len(ev.s.graph.AnchorConcepts(target.ID)) == 0 && e.Relation != RelLocated {
 		return 0.5, nil, "structural"
 	}
 	conf := 0.0
@@ -239,6 +239,16 @@ func (ev *Evaluator) check(ctx context.Context, inst *Instance, e *Edge) (float6
 		conf = spatialConf(e.To, inst.Rect, ref)
 		note = fmt.Sprintf("%s of %s", target.Name, e.MetaString("of"))
 		return conf, nil, note
+	}
+	// A requirement on a geometric form is confirmed by the shape the
+	// candidate's prober attributed to it (a header or a button extent is a
+	// rectangle by construction).
+	if target.Kind == KindGeo && inst.Anchor != nil && inst.Anchor.DetailString("shape") == target.Name {
+		if c := inst.Anchor.DetailFloat("shapeConf"); c > conf {
+			conf = c
+			evids = append(evids, inst.Anchor)
+			note = "shape of candidate"
+		}
 	}
 	if attr := e.MetaString("attr"); attr != "" && inst.Anchor != nil {
 		if inst.Anchor.DetailString(attr) == e.MetaString("value") {
@@ -278,8 +288,8 @@ func (ev *Evaluator) check(ctx context.Context, inst *Instance, e *Edge) (float6
 	return conf, evids, note
 }
 
-// referenceRect finds the rect of a reference concept (e.g. the panel that
-// contains the instance) among the evidence collected for it.
+// referenceRect finds the rect of a reference concept (e.g. the panel or
+// window that contains the instance, or the body a header sits on).
 func (ev *Evaluator) referenceRect(conceptID string, inst *Instance) (Rect, bool) {
 	if conceptID == "" {
 		return Rect{}, false
@@ -287,8 +297,15 @@ func (ev *Evaluator) referenceRect(conceptID string, inst *Instance) (Rect, bool
 	best := Rect{}
 	bestScore := 0.0
 	for _, cand := range ev.obs.Evidence(conceptID) {
-		inter := cand.Rect.Intersection(inst.Rect)
-		score := float64(inter.Area()) / float64(max(1, inst.Rect.Area()))
+		score := float64(cand.Rect.Intersection(inst.Rect).Area()) / float64(max(1, inst.Rect.Area()))
+		if score == 0 {
+			// Touching: a header on top of its window body, a strip next to it.
+			touching := (abs64(cand.Rect.Y1-inst.Rect.Y0) <= 4 || abs64(inst.Rect.Y1-cand.Rect.Y0) <= 4) &&
+				min(cand.Rect.X1, inst.Rect.X1)-max(cand.Rect.X0, inst.Rect.X0) >= inst.Rect.W()*60/100
+			if touching {
+				score = 0.5
+			}
+		}
 		if score > bestScore {
 			bestScore = score
 			best = cand.Rect
@@ -306,7 +323,12 @@ func spatiallyRelated(e *Edge, inst *Instance, cand *Evidence) bool {
 	switch e.Relation {
 	case RelHasPart:
 		cx, cy := cand.Rect.Center()
-		return inst.Rect.Pad(3).ContainsPoint(cx, cy) || inst.Rect.ContainmentOf(cand.Rect) >= 0.6
+		if inst.Rect.Pad(3).ContainsPoint(cx, cy) || inst.Rect.ContainmentOf(cand.Rect) >= 0.6 {
+			return true
+		}
+		// A part attached to the top edge (a window's header above its body).
+		over := min(inst.Rect.X1, cand.Rect.X1) - max(inst.Rect.X0, cand.Rect.X0)
+		return cand.Rect.Y1 >= inst.Rect.Y0-2 && cand.Rect.Y1 <= inst.Rect.Y0+4 && over >= inst.Rect.W()*60/100
 	case RelHasShape:
 		return inst.Rect.IoU(cand.Rect) >= 0.4 || cand.Rect.ContainmentOf(inst.Rect) >= 0.8
 	default: // requires: overlapping, or one contains the other

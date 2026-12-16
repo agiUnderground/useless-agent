@@ -61,6 +61,18 @@ export interface CSResolution {
   confidence: number;
   tokens?: string[];
   reason?: string;
+  params?: Record<string, unknown>; // key, mods, text named by the request
+}
+
+/** One way of reaching a goal on a concept (a `means` edge of the graph). */
+export interface CSPlan {
+  goal: string;
+  primitive: string;
+  params?: Record<string, unknown>;
+  p: number;
+  note?: string;
+  requires?: string;
+  scope?: string;
 }
 
 export interface CSAttempt {
@@ -80,6 +92,7 @@ export interface CSExpectation {
   conceptId: string;
   conceptName: string;
   relation?: string;
+  gone?: boolean; // the concept must have disappeared
   minMs: number;
   maxMs: number;
   status: string; // pending | waiting | met | missed
@@ -114,6 +127,7 @@ export interface CSEpisode {
   updatedAt: string;
   target?: CSResolution;
   attempts: CSAttempt[];
+  plans: CSPlan[];
   expectations: CSExpectation[];
   onScreen: CSInstance[];
   instances: CSInstance[];
@@ -326,6 +340,7 @@ const normalizeExpectation = (e: any): CSExpectation => ({
   conceptId: str(e?.conceptId),
   conceptName: str(e?.conceptName),
   relation: e?.relation ? String(e.relation) : undefined,
+  gone: !!e?.gone,
   minMs: num(e?.minMs),
   maxMs: num(e?.maxMs),
   status: str(e?.status, 'pending'),
@@ -370,9 +385,19 @@ const normalizeEpisode = (e: any): CSEpisode => ({
         by: str(e.target.by),
         confidence: num(e.target.confidence),
         tokens: list<string>(e.target.tokens),
-        reason: e.target.reason ? String(e.target.reason) : undefined
+        reason: e.target.reason ? String(e.target.reason) : undefined,
+        params: e.target.params && typeof e.target.params === 'object' ? (e.target.params as Record<string, unknown>) : undefined
       }
     : undefined,
+  plans: list<any>(e?.plans).map(pl => ({
+    goal: str(pl?.goal),
+    primitive: str(pl?.primitive),
+    params: pl?.params && typeof pl.params === 'object' ? (pl.params as Record<string, unknown>) : undefined,
+    p: num(pl?.p),
+    note: pl?.note ? String(pl.note) : undefined,
+    requires: pl?.requires ? String(pl.requires) : undefined,
+    scope: pl?.scope ? String(pl.scope) : undefined
+  })),
   attempts: list<any>(e?.attempts).map(a => ({
     index: num(a?.index),
     instanceId: str(a?.instanceId),
@@ -521,6 +546,19 @@ export const normalizeGraph = (d: any): { graph: CSGraph; detail?: CSConceptDeta
 // ---------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------
+
+/** Human description of a way: what primitive action performs the goal and with what. */
+export const describePlan = (plan: CSPlan): string => {
+  const params = plan.params ?? {};
+  const parts: string[] = [];
+  if (params.target) parts.push(`on ${shortConcept(String(params.target))}`);
+  if (params.key) parts.push(`key ${String(params.key)}`);
+  if (params.where) parts.push(String(params.where));
+  if (params.text) parts.push(`"${String(params.text)}"`);
+  if (plan.scope) parts.push(`for ${shortConcept(plan.scope)}`);
+  const what = plan.primitive === plan.goal ? plan.primitive.replace('act.', '') : `${shortConcept(plan.goal)} by ${plan.primitive.replace('act.', '')}`;
+  return `${what}${parts.length ? ` (${parts.join(', ')})` : ''} · p ${fmtP(plan.p)}${plan.note ? ` — ${plan.note}` : ''}`;
+};
 
 export const fmtP = (p: number): string => (Number.isFinite(p) ? p.toFixed(2) : '—');
 

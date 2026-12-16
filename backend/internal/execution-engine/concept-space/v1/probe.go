@@ -155,7 +155,8 @@ func (p *Pixels) UniformRect(r Rect, c rgb, tol, n int) RectConfirm {
 
 // RefineRect locates the exact edges of a uniform rectangle near a coarse
 // estimate by binary-searching each edge with short line probes: the "probe
-// more where it matters" step after a cheap grid pass.
+// more where it matters" step after a cheap grid pass. Each edge is searched
+// within ±span in whichever direction the color ends.
 func (p *Pixels) RefineRect(r Rect, c rgb, tol, span int) Rect {
 	r = r.Clamp(p.obs.W, p.obs.H)
 	if r.W() < 8 || r.H() < 8 {
@@ -163,78 +164,73 @@ func (p *Pixels) RefineRect(r Rect, c rgb, tol, span int) Rect {
 	}
 	// Vertical probes use the middle 60% of the height (and vice versa) so
 	// corners and small interior details do not disturb the edge search.
-	vShare := func(x int) float64 {
+	vInside := func(x int) bool {
 		y0, y1 := r.Y0+r.H()/5, r.Y1-r.H()/5
-		hits, n := 0, 0
+		hits := 0
 		for i := 0; i < 8; i++ {
-			y := y0 + (2*i+1)*(y1-y0)/16
-			n++
-			if similar(p.At(x, y), c, tol) {
+			if similar(p.At(x, y0+(2*i+1)*(y1-y0)/16), c, tol) {
 				hits++
 			}
 		}
-		return float64(hits) / float64(n)
+		return hits >= 6
 	}
-	hShare := func(y int) float64 {
+	hInside := func(y int) bool {
 		x0, x1 := r.X0+r.W()/5, r.X1-r.W()/5
-		hits, n := 0, 0
+		hits := 0
 		for i := 0; i < 8; i++ {
-			x := x0 + (2*i+1)*(x1-x0)/16
-			n++
-			if similar(p.At(x, y), c, tol) {
+			if similar(p.At(x0+(2*i+1)*(x1-x0)/16, y), c, tol) {
 				hits++
 			}
 		}
-		return float64(hits) / float64(n)
+		return hits >= 6
 	}
-	// Left edge: find the smallest x whose column is mostly the color.
-	lo, hi := max(0, r.X0-span), min(p.obs.W-1, r.X0+span)
-	if vShare(lo) < 0.7 && vShare(hi) >= 0.7 {
-		for hi-lo > 1 {
-			mid := (lo + hi) / 2
-			if vShare(mid) >= 0.7 {
-				hi = mid
-			} else {
-				lo = mid
-			}
+	// boundary finds the transition of inside() between lo and hi (lo != hi
+	// in inside()); it returns the coordinate of the transition.
+	boundary := func(lo, hi int, inside func(int) bool) (int, bool) {
+		if hi < lo {
+			lo, hi = hi, lo
 		}
-		r.X0 = hi
-	}
-	lo, hi = max(0, r.X1-1-span), min(p.obs.W-1, r.X1-1+span)
-	if vShare(lo) >= 0.7 && vShare(hi) < 0.7 {
+		a, b := inside(lo), inside(hi)
+		if a == b {
+			return 0, false
+		}
 		for hi-lo > 1 {
 			mid := (lo + hi) / 2
-			if vShare(mid) >= 0.7 {
+			if inside(mid) == a {
 				lo = mid
 			} else {
 				hi = mid
 			}
 		}
-		r.X1 = lo + 1
+		return hi, true
 	}
-	lo, hi = max(0, r.Y0-span), min(p.obs.H-1, r.Y0+span)
-	if hShare(lo) < 0.7 && hShare(hi) >= 0.7 {
-		for hi-lo > 1 {
-			mid := (lo + hi) / 2
-			if hShare(mid) >= 0.7 {
-				hi = mid
-			} else {
-				lo = mid
-			}
+	if x, ok := boundary(max(0, r.X0-span), min(p.obs.W-1, r.X0+span), vInside); ok {
+		if vInside(x) {
+			r.X0 = x
+		} else {
+			r.X0 = x + 1
 		}
-		r.Y0 = hi
 	}
-	lo, hi = max(0, r.Y1-1-span), min(p.obs.H-1, r.Y1-1+span)
-	if hShare(lo) >= 0.7 && hShare(hi) < 0.7 {
-		for hi-lo > 1 {
-			mid := (lo + hi) / 2
-			if hShare(mid) >= 0.7 {
-				lo = mid
-			} else {
-				hi = mid
-			}
+	if x, ok := boundary(max(0, r.X1-1-span), min(p.obs.W-1, r.X1-1+span), vInside); ok {
+		if vInside(x) {
+			r.X1 = x + 1
+		} else {
+			r.X1 = x
 		}
-		r.Y1 = lo + 1
+	}
+	if y, ok := boundary(max(0, r.Y0-span), min(p.obs.H-1, r.Y0+span), hInside); ok {
+		if hInside(y) {
+			r.Y0 = y
+		} else {
+			r.Y0 = y + 1
+		}
+	}
+	if y, ok := boundary(max(0, r.Y1-1-span), min(p.obs.H-1, r.Y1-1+span), hInside); ok {
+		if hInside(y) {
+			r.Y1 = y + 1
+		} else {
+			r.Y1 = y
+		}
 	}
 	if r.W() < 8 || r.H() < 8 {
 		return Rect{}
@@ -453,4 +449,93 @@ type TestView struct {
 // View returns the UI form.
 func (t *SeqTest) View() TestView {
 	return TestView{Status: t.Status(), N: t.N, Hits: t.Hits, LLR: round(t.LLR, 2), P: round(t.Confidence(), 3)}
+}
+
+// TextLine is a row of text-like content inside a region.
+type TextLine struct {
+	Rect Rect
+	Ink  float64 // share of samples that differ from the background
+}
+
+// TextLines finds rows of text-like content in a region by sampling a row
+// profile every few pixels: rows in which a small share of the samples
+// differ from the region's background, grouped into bands of a few pixels.
+func (p *Pixels) TextLines(r Rect, step int) (rgb, []TextLine) {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 {
+		return rgb{}, nil
+	}
+	bg := p.RectEstimate(r, 32, 24).Color
+	if step < 1 {
+		step = 3
+	}
+	const n = 24
+	type row struct {
+		y   int
+		ink float64
+	}
+	var rows []row
+	for y := r.Y0 + 2; y < r.Y1-2; y += step {
+		hits := 0
+		for i := 0; i < n; i++ {
+			x := r.X0 + (2*i+1)*r.W()/(2*n)
+			if dist(p.At(x, y), bg) > 48 {
+				hits++
+			}
+		}
+		rows = append(rows, row{y, float64(hits) / float64(n)})
+	}
+	var lines []TextLine
+	start, last, inkSum, inkN := -1, -1, 0.0, 0
+	flush := func() {
+		if start < 0 {
+			return
+		}
+		if h := last - start + step; h >= 5 && h <= 45 {
+			lines = append(lines, TextLine{Rect: Rect{X0: r.X0 + 4, Y0: start, X1: r.X1 - 4, Y1: last + 1}, Ink: inkSum / float64(max(1, inkN))})
+		}
+		start = -1
+	}
+	for i, rw := range rows {
+		if rw.ink >= 0.06 {
+			if start < 0 {
+				start, inkSum, inkN = rw.y, 0, 0
+			}
+			last = rw.y
+			inkSum += rw.ink
+			inkN++
+		} else if start >= 0 {
+			if i+1 < len(rows) && rows[i+1].ink >= 0.06 {
+				continue // a single gap row does not end a line
+			}
+			flush()
+		}
+	}
+	flush()
+	return bg, lines
+}
+
+// LineRegularity returns how evenly lines are spaced (0 = perfectly regular).
+func LineRegularity(lines []TextLine) float64 {
+	if len(lines) < 3 {
+		return 1
+	}
+	var pitches []float64
+	for i := 1; i < len(lines); i++ {
+		pitches = append(pitches, float64(lines[i].Rect.Y0-lines[i-1].Rect.Y0))
+	}
+	mean := 0.0
+	for _, v := range pitches {
+		mean += v
+	}
+	mean /= float64(len(pitches))
+	if mean <= 0 {
+		return 1
+	}
+	variance := 0.0
+	for _, v := range pitches {
+		variance += (v - mean) * (v - mean)
+	}
+	variance /= float64(len(pitches))
+	return sqrt(variance) / mean
 }

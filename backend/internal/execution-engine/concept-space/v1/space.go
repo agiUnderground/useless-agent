@@ -294,7 +294,7 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 		}
 		for _, pid := range c.Probers {
 			p := s.registry.Get(pid)
-			if p == nil {
+			if p == nil || (obs.StaticOnly && p.Kind() == "dynamic") {
 				continue
 			}
 			needs := p.Needs()
@@ -308,17 +308,19 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 				}
 				continue
 			}
-			if err := s.ensureEvidence(ctx, obs, needs[0], depth+1); err != nil {
-				return err
-			}
-			for _, anchor := range topEvidence(obs.Evidence(needs[0]), 6, 0.3) {
-				key := p.ID() + "|" + anchor.ID
-				if obs.Ran(key) {
-					continue
-				}
-				obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: c.ID, Scope: anchor.ID, At: time.Now()})
-				if err := s.runProber(ctx, p, obs, Scope{ConceptID: c.ID, Rect: anchor.Rect, Anchor: anchor}); err != nil {
+			for _, need := range needs {
+				if err := s.ensureEvidence(ctx, obs, need, depth+1); err != nil {
 					return err
+				}
+				for _, anchor := range topEvidence(obs.Evidence(need), 6, 0.15) {
+					key := p.ID() + "|" + anchor.ID
+					if obs.Ran(key) {
+						continue
+					}
+					obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: c.ID, Scope: anchor.ID, At: time.Now()})
+					if err := s.runProber(ctx, p, obs, Scope{ConceptID: c.ID, Rect: anchor.Rect, Anchor: anchor}); err != nil {
+						return err
+					}
 				}
 			}
 		}

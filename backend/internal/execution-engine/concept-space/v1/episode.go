@@ -34,14 +34,15 @@ const (
 // Resolution is the result of mapping a request to a target concept and an
 // action: the object of the request and what should happen to it.
 type Resolution struct {
-	ConceptID   string   `json:"conceptId"`
-	ConceptName string   `json:"conceptName"`
-	ActionID    string   `json:"actionId"`
-	ActionName  string   `json:"actionName"`
-	By          string   `json:"by"` // "local" or "llm"
-	Confidence  float64  `json:"confidence"`
-	Tokens      []string `json:"tokens,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
+	ConceptID   string         `json:"conceptId"`
+	ConceptName string         `json:"conceptName"`
+	ActionID    string         `json:"actionId"`
+	ActionName  string         `json:"actionName"`
+	By          string         `json:"by"` // "local" or "llm"
+	Confidence  float64        `json:"confidence"`
+	Tokens      []string       `json:"tokens,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Params      map[string]any `json:"params,omitempty"` // key, mods, text named by the request
 }
 
 // Attempt is one try of acting on a recognized instance and verifying the
@@ -65,6 +66,7 @@ type ExpectationState struct {
 	ConceptID   string    `json:"conceptId"`
 	ConceptName string    `json:"conceptName"`
 	Relation    string    `json:"relation,omitempty"`
+	Gone        bool      `json:"gone,omitempty"` // the concept must have disappeared
 	MinMs       int64     `json:"minMs"`
 	MaxMs       int64     `json:"maxMs"`
 	Status      string    `json:"status"` // pending | waiting | met | missed
@@ -103,6 +105,7 @@ type Episode struct {
 	UpdatedAt    time.Time           `json:"updatedAt"`
 	Target       *Resolution         `json:"target,omitempty"`
 	Attempts     []Attempt           `json:"attempts"`
+	Plans        []Plan              `json:"plans,omitempty"`
 	Expectations []*ExpectationState `json:"expectations"`
 	OnScreen     []*Instance         `json:"onScreen"`
 	Instances    []*Instance         `json:"instances"`

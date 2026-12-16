@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  describePlan,
   normalizeSnapshot,
   normalizeState,
   normalizeGraph,
@@ -36,7 +37,8 @@ const snapshot: CSSnapshot = normalizeSnapshot({
     summary: '',
     startedAt: '2026-12-15T22:00:00Z',
     updatedAt: '2026-12-15T22:00:03Z',
-    target: { conceptId: 'desktop.applications-button', conceptName: 'applications button', actionId: 'act.click', actionName: 'click', by: 'local', confidence: 0.8, tokens: ['open', 'applications', 'menu'] },
+    target: { conceptId: 'desktop.applications-button', conceptName: 'applications button', actionId: 'act.open', actionName: 'open', by: 'local', confidence: 0.8, tokens: ['open', 'applications', 'menu'], params: { key: 'esc' } },
+    plans: [{ goal: 'act.open', primitive: 'act.click', p: 0.85 }],
     attempts: [],
     expectations: [
       { conceptId: 'desktop.menu', conceptName: 'menu', relation: 'rel.below', minMs: 150, maxMs: 4000, status: 'waiting', actualMs: 0, posterior: 0, rect: { x0: 0, y0: 0, x1: 0, y1: 0 } }
@@ -77,6 +79,8 @@ describe('concept space normalizers', () => {
     expect(snapshot.frame?.pixelsProbed).toBe(33862);
     expect(snapshot.frame?.readsByProber?.['pixel.regions']).toBe(3600);
     expect(snapshot.task?.target?.tokens).toEqual(['open', 'applications', 'menu']);
+    expect(snapshot.task?.target?.params?.key).toBe('esc');
+    expect(snapshot.task?.plans[0].primitive).toBe('act.click');
     expect(snapshot.task?.expectations[0].relation).toBe('rel.below');
     expect(snapshot.task?.expectations[0].test).toBeUndefined();
     expect(snapshot.onScreen[0].identified).toBe(true);
@@ -166,6 +170,13 @@ describe('concept space helpers', () => {
     expect(timelineAxisMs([], 2000)).toBe(2000);
     const events = normalizeSnapshot({ task: { timeline: [{ expectMaxMs: 4000 }, { actualMs: 4500 }] } }).task?.timeline ?? [];
     expect(timelineAxisMs(events)).toBeCloseTo(4950);
+  });
+
+  it('describes the ways a goal is reached', () => {
+    expect(describePlan({ goal: 'act.open', primitive: 'act.click', p: 0.85 })).toBe('open by click · p 0.85');
+    expect(describePlan({ goal: 'act.close', primitive: 'act.key', params: { key: 'esc' }, p: 0.9, scope: 'desktop.menu' })).toBe('close by key (key esc, for menu) · p 0.90');
+    expect(describePlan({ goal: 'act.close', primitive: 'act.click', params: { target: 'desktop.window-button.close' }, p: 0.8 })).toBe('close by click (on close) · p 0.80');
+    expect(describePlan({ goal: 'act.click', primitive: 'act.click', p: 1 })).toBe('click · p 1.00');
   });
 
   it('formats durations, windows and concept ids', () => {

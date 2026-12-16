@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -21,6 +22,11 @@ func registerProbers(s *Space) {
 	r.Register(&menuProber{})
 	r.Register(&cursorProber{})
 	r.Register(&prototypeProber{})
+	r.Register(&popupProber{})
+	r.Register(&headerProber{})
+	r.Register(&headerButtonsProber{})
+	r.Register(&desktopIconProber{})
+	r.Register(&colorProber{})
 }
 
 func hexColor(c rgb) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
@@ -64,6 +70,7 @@ func rectFromDetails(m map[string]any) (Rect, bool) {
 type stripProfile struct {
 	Rect   Rect
 	Stride int
+	Tol    int // color distance from the background that counts as content
 	Rows   []int
 	Cols   int
 	Count  []int
@@ -74,9 +81,12 @@ type stripProfile struct {
 }
 
 // stripProfile returns the cached sparse profile of a strip.
-func (px *Pixels) stripProfile(r Rect) *stripProfile {
+func (px *Pixels) stripProfile(r Rect) *stripProfile { return px.stripProfileTol(r, 48) }
+
+// stripProfileTol is stripProfile with an explicit content tolerance.
+func (px *Pixels) stripProfileTol(r Rect, tol int) *stripProfile {
 	r = r.Clamp(px.obs.W, px.obs.H)
-	key := fmt.Sprintf("%d,%d,%d,%d", r.X0, r.Y0, r.X1, r.Y1)
+	key := fmt.Sprintf("%d,%d,%d,%d,%d", r.X0, r.Y0, r.X1, r.Y1, tol)
 	if sp := px.obs.profile(key); sp != nil {
 		return sp
 	}
@@ -84,7 +94,7 @@ func (px *Pixels) stripProfile(r Rect) *stripProfile {
 	if r.W() <= 160 {
 		stride = 1
 	}
-	sp := &stripProfile{Rect: r, Stride: stride, Line: map[int]bool{}}
+	sp := &stripProfile{Rect: r, Stride: stride, Tol: tol, Line: map[int]bool{}}
 	sp.Cols = (r.W() + stride - 1) / stride
 	step := max(1, r.H()/6)
 	for y := r.Y0; y < r.Y1-1; y += step {
@@ -229,7 +239,7 @@ func (px *Pixels) rowHasContent(sp *stripProfile, y, x0, x1 int) bool {
 		return false
 	}
 	for x := x0; x <= x1; x++ {
-		if !similar(px.At(x, y), sp.Bg, 48) {
+		if !similar(px.At(x, y), sp.Bg, sp.Tol) {
 			return true
 		}
 	}
@@ -245,7 +255,7 @@ func (px *Pixels) columnContent(sp *stripProfile, x int) bool {
 		if sp.Line[y] {
 			continue
 		}
-		if !similar(px.At(x, y), sp.Bg, 48) {
+		if !similar(px.At(x, y), sp.Bg, sp.Tol) {
 			return true
 		}
 	}
@@ -390,7 +400,7 @@ func (iconProber) Kind() string { return "pixel" }
 func (iconProber) Desc() string {
 	return "Finds a compact cluster of saturated colors or sizeable blobs at the left of an item (an icon, as opposed to text)."
 }
-func (iconProber) Needs() []string { return []string{"desktop.panel-button"} }
+func (iconProber) Needs() []string { return []string{"desktop.panel-button", "desktop.window-button"} }
 
 func (p iconProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	pr := scope.Rect.Clamp(obs.W, obs.H)
@@ -514,7 +524,7 @@ func (textProber) Kind() string { return "pixel" }
 func (textProber) Desc() string {
 	return "Recognizes text as a run of glyph-like pixel clusters (narrow, same height, evenly spaced); no OCR."
 }
-func (textProber) Needs() []string { return []string{"desktop.panel-button"} }
+func (textProber) Needs() []string { return []string{"desktop.panel-button", "desktop.window-header"} }
 
 func (p textProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	pr := scope.Rect.Clamp(obs.W, obs.H)
@@ -626,7 +636,7 @@ func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, 
 			}
 			c := grid[i]
 			w := 1
-			for gx+w < gw && !visited[i+w] && similar(grid[i+w], c, 20) {
+			for gx+w < gw && !visited[i+w] && similar(grid[i+w], c, 8) {
 				w++
 			}
 			h := 1
@@ -634,7 +644,7 @@ func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, 
 			for gy+h < gh {
 				for k := 0; k < w; k++ {
 					j := (gy+h)*gw + gx + k
-					if visited[j] || !similar(grid[j], c, 20) {
+					if visited[j] || !similar(grid[j], c, 8) {
 						break grow
 					}
 				}
@@ -692,9 +702,9 @@ func (p regionsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, 
 type menuProber struct{}
 
 func (menuProber) ID() string   { return "pixel.menu" }
-func (menuProber) Kind() string { return "pixel" }
+func (menuProber) Kind() string { return "dynamic" }
 func (menuProber) Desc() string {
-	return "Compares sampled pixels with the frame before the action; changed samples clustered into a rectangle are confirmed with a sequential test before a menu is declared."
+	return "Compares sampled pixels with the frame before the action; a changed rectangle is confirmed with a sequential test and must hold text lines before a menu is declared."
 }
 func (menuProber) Needs() []string { return nil }
 
@@ -750,9 +760,21 @@ func (p menuProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ S
 	if test.Status() != "confirmed" {
 		return nil, nil
 	}
+	// A change is only a menu if what appeared is made of text lines.
+	bg, lines := px.TextLines(bounds, 3)
+	if len(lines) < 2 {
+		return nil, nil
+	}
+	reg := LineRegularity(lines)
 	conf := round(clamp((0.5+0.5*test.Confidence())*(0.7+0.3*min(1, density/2)), 0, 0.98), 2)
-	return []*Evidence{{ConceptID: "desktop.menu", ProberID: p.ID(), Conf: conf, Rect: bounds, At: time.Now(),
-		Details: map[string]any{"appearedMs": obs.At.Sub(ref.At).Milliseconds(), "test": test.View(), "density": round(density, 2), "shape": "rectangle", "shapeConf": conf, "area": bounds.Area()}}}, nil
+	var out []*Evidence
+	out = append(out, &Evidence{ConceptID: "desktop.menu", ProberID: p.ID(), Conf: conf, Rect: bounds, At: time.Now(),
+		Details: map[string]any{"appearedMs": obs.At.Sub(ref.At).Milliseconds(), "test": test.View(), "density": round(density, 2), "lines": len(lines), "regularity": round(reg, 2), "color": hexColor(bg), "shape": "rectangle", "shapeConf": conf, "area": bounds.Area()}})
+	for i, l := range lines {
+		out = append(out, &Evidence{ConceptID: "desktop.label", ProberID: p.ID(), Conf: 0.8, Rect: l.Rect, At: time.Now(),
+			Details: map[string]any{"line": i, "ink": round(l.Ink, 2), "contentRect": rectDetails(l.Rect)}})
+	}
+	return out, nil
 }
 
 // cursorProber reports the cursor position captured with the frame (metadata,
@@ -831,4 +853,392 @@ func maskComponents(mask []bool, w, h int) []component {
 		}
 	}
 	return out
+}
+
+// popupProber recognizes a menu that is already open (no frame difference):
+// a light region made of several evenly spaced text lines. It works on the
+// uniform rectangles the regions prober found, merging neighbours of the
+// same color (text rows split a menu into strips on the coarse grid).
+type popupProber struct{}
+
+func (popupProber) ID() string   { return "pixel.popup" }
+func (popupProber) Kind() string { return "pixel" }
+func (popupProber) Desc() string {
+	return "Recognizes an open menu by structure: a region of one color holding several evenly spaced text lines."
+}
+func (popupProber) Needs() []string { return nil }
+
+func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	if s := scope.Space; s != nil {
+		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
+	}
+	panels := obs.Evidence("desktop.panel")
+	inPanel := func(r Rect) bool {
+		for _, pn := range panels {
+			// Mostly inside a panel, or mostly made of the panel.
+			if pn.Rect.Intersection(r).Area()*10 >= r.Area()*3 || pn.Rect.IoU(r) >= 0.3 || pn.Rect.ContainsRect(r) {
+				return true
+			}
+		}
+		return false
+	}
+	// Everything that is not desktop background, on a coarse grid.
+	const step = 16
+	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
+	bg := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+	grid := make([]bool, gw*gh)
+	for gy := 0; gy < gh; gy++ {
+		for gx := 0; gx < gw; gx++ {
+			cell := Rect{X0: gx * step, Y0: gy * step, X1: (gx + 1) * step, Y1: (gy + 1) * step}
+			if inPanel(cell) {
+				continue // panels are not popups, and must not glue a menu to them
+			}
+			grid[gy*gw+gx] = dist(px.At(min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2)), bg) > 48
+		}
+	}
+	type cand struct{ r Rect }
+	var cands []cand
+	for _, c := range maskComponents(grid, gw, gh) {
+		if c.Area < 4 || c.Area > 60*60 {
+			continue
+		}
+		r := Rect{X0: c.Rect.X0 * step, Y0: c.Rect.Y0 * step, X1: min(obs.W, c.Rect.X1*step), Y1: min(obs.H, c.Rect.Y1*step)}
+		if r.W() < 60 || r.H() < 40 || r.Area() > obs.W*obs.H/2 || inPanel(r) {
+			continue
+		}
+		cands = append(cands, cand{r})
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].r.Area() > cands[j].r.Area() })
+	var out []*Evidence
+	checked := 0
+	for _, c := range cands {
+		if checked >= 6 {
+			break
+		}
+		checked++
+		// Inset from the grid cells: samples must stay inside the region.
+		r := Rect{X0: c.r.X0 + 4, Y0: c.r.Y0 + 4, X1: c.r.X1 - 4, Y1: c.r.Y1 - 4}.Clamp(obs.W, obs.H)
+		if r.W() < 40 || r.H() < 30 {
+			continue
+		}
+		// A window has a header band of its own color at the top; a menu does not.
+		top := px.RectEstimate(Rect{X0: r.X0 + 8, Y0: r.Y0 + 2, X1: r.X1 - 8, Y1: min(r.Y1, r.Y0+8)}, 24, 24)
+		body := px.RectEstimate(Rect{X0: r.X0 + r.W()/4, Y0: r.Y0 + r.H()/2 - 8, X1: r.X1 - r.W()/4, Y1: min(r.Y1, r.Y0+r.H()/2+8)}, 24, 24)
+		if top.Share >= 0.6 && dist(top.Color, body.Color) > 30 {
+			continue
+		}
+		menuBG, lines := px.TextLines(r, 3)
+		if len(lines) < 3 {
+			continue
+		}
+		reg := LineRegularity(lines)
+		conf := 0.5 + 0.3*math.Min(1, float64(len(lines))/5)
+		switch {
+		case reg <= 0.35:
+			conf += 0.2
+		case reg <= 0.7:
+			conf += 0.1
+		}
+		rect := c.r.Clamp(obs.W, obs.H)
+		out = append(out, &Evidence{ConceptID: "desktop.menu", ProberID: p.ID(), Conf: round(clamp(conf, 0, 0.98), 2), Rect: rect, At: time.Now(),
+			Details: map[string]any{"static": true, "lines": len(lines), "regularity": round(reg, 2), "color": hexColor(menuBG), "shape": "rectangle", "shapeConf": 0.8}})
+		for i, l := range lines {
+			out = append(out, &Evidence{ConceptID: "desktop.label", ProberID: p.ID(), Conf: 0.75, Rect: l.Rect, At: time.Now(),
+				Details: map[string]any{"static": true, "line": i, "ink": round(l.Ink, 2), "contentRect": rectDetails(l.Rect)}})
+		}
+	}
+	return out, nil
+}
+
+// headerProber finds the header of a window: a band of one color at the top
+// of the window that differs from the window's body.
+type headerProber struct{}
+
+func (headerProber) ID() string   { return "pixel.header" }
+func (headerProber) Kind() string { return "pixel" }
+func (headerProber) Desc() string {
+	return "Finds a window's header: a band of one color at the top of the window, found with a few samples per row, that differs from the window body."
+}
+func (headerProber) Needs() []string { return []string{"desktop.window"} }
+
+func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	r := scope.Rect.Clamp(obs.W, obs.H)
+	if r.W() < 80 || r.H() < 50 {
+		return nil, nil
+	}
+	body := px.RectEstimate(Rect{X0: r.X0 + r.W()/4, Y0: r.Y0 + r.H()/2 - 8, X1: r.X1 - r.W()/4, Y1: min(r.Y1, r.Y0+r.H()/2+8)}, 24, 24)
+	// Row shares are sampled inside the window only (the rest of the row is
+	// other content).
+	share := func(c rgb) func(int) bool {
+		return func(y int) bool {
+			hits, n := 0, 0
+			for i := 0; i < 16; i++ {
+				x := r.X0 + 8 + (2*i+1)*(r.W()-16)/32
+				n++
+				if similar(px.At(x, y), c, 28) {
+					hits++
+				}
+			}
+			return n > 0 && float64(hits) >= float64(n)*0.5
+		}
+	}
+	var header rgb
+	findHeight := func(top, lo, hi int, isIn func(int) bool) int {
+		if !isIn(lo) || isIn(hi) {
+			return 0
+		}
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if isIn(mid) {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return lo
+	}
+	// A header inside the window area: a band at its top of another color.
+	top := px.RectEstimate(Rect{X0: r.X0 + 8, Y0: r.Y0 + 2, X1: r.X1 - 8, Y1: min(r.Y1, r.Y0+8)}, 24, 24)
+	headerRect := Rect{}
+	conf := 0.0
+	if top.Share >= 0.6 && dist(top.Color, body.Color) > 30 {
+		header = top.Color
+		in := share(header)
+		if h := findHeight(r.Y0, r.Y0+4, min(120, r.H()/2), in); h > 0 {
+			headerRect = Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: h + 1}
+			conf = 0.85
+		}
+	}
+	// A header above the window area: the regions prober usually finds only
+	// the body (the header is another color).
+	if headerRect.Empty() && r.Y0 >= 30 {
+		above := px.RectEstimate(Rect{X0: r.X0 + 8, Y0: r.Y0 - 30, X1: r.X1 - 8, Y1: r.Y0 - 4}, 24, 24)
+		if above.Share >= 0.6 && dist(above.Color, body.Color) > 30 {
+			header = above.Color
+			in := share(header)
+			lo, hi := max(0, r.Y0-120), r.Y0-1
+			if in(hi) && !in(lo) {
+				for hi-lo > 1 {
+					mid := (lo + hi) / 2
+					if in(mid) {
+						hi = mid
+					} else {
+						lo = mid
+					}
+				}
+				headerRect = Rect{X0: r.X0, Y0: hi, X1: r.X1, Y1: r.Y0}
+				conf = 0.8
+			}
+		}
+	}
+	if headerRect.Empty() {
+		return nil, nil
+	}
+	return []*Evidence{{ConceptID: "desktop.window-header", ProberID: p.ID(), Conf: round(conf, 2), Rect: headerRect, At: time.Now(),
+		Details: map[string]any{"color": hexColor(header), "bodyColor": hexColor(body.Color), "height": headerRect.H(), "shape": "rectangle", "shapeConf": 0.85, "panelColor": hexColor(header)}}}, nil
+}
+
+// headerButtonsProber finds the buttons at the right end of a window header:
+// clusters of pixels that differ from the header color.
+type headerButtonsProber struct{}
+
+func (headerButtonsProber) ID() string   { return "pixel.header-buttons" }
+func (headerButtonsProber) Kind() string { return "pixel" }
+func (headerButtonsProber) Desc() string {
+	return "Finds the buttons at the right end of a window header: clusters of pixels that differ from the header color."
+}
+func (headerButtonsProber) Needs() []string { return []string{"desktop.window-header"} }
+
+func (p headerButtonsProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	hr := scope.Rect.Clamp(obs.W, obs.H)
+	if hr.W() < 60 || hr.H() < 12 {
+		return nil, nil
+	}
+	// Button faces differ only a little from the header color.
+	sp := px.stripProfileTol(hr, 24)
+	var out []*Evidence
+	for _, seg := range px.segments(sp, 2) {
+		w := seg.X1 - seg.X0 + 1
+		if w < 10 || w > 90 || seg.YMax-seg.YMin+1 < 6 {
+			continue
+		}
+		if seg.X0 < hr.X0+hr.W()*55/100 {
+			continue // the title sits on the left; the buttons on the right
+		}
+		rect := Rect{X0: max(hr.X0, seg.X0-6), Y0: hr.Y0, X1: min(hr.X1, seg.X1+7), Y1: hr.Y1}
+		conf := 0.7
+		if abs64(rect.W()-hr.H()) <= max(6, hr.H()/3) {
+			conf += 0.1 // buttons are roughly square
+		}
+		content := Rect{X0: seg.X0, Y0: seg.YMin, X1: seg.X1 + 1, Y1: seg.YMax + 1}
+		out = append(out, &Evidence{ConceptID: "desktop.window-button", ProberID: p.ID(), Conf: round(conf, 2), Rect: rect, At: time.Now(),
+			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "contentRect": rectDetails(content), "headerColor": hexColor(sp.Bg), "panelColor": hexColor(sp.Bg), "posRight": round(float64(hr.X1-seg.X1)/float64(hr.W()), 3)}})
+	}
+	return out, nil
+}
+
+// desktopIconProber finds icons lying on the desktop: compact clusters of
+// colored pixels outside panels, found with a coarse grid.
+type desktopIconProber struct{}
+
+func (desktopIconProber) ID() string   { return "pixel.desktop-icon" }
+func (desktopIconProber) Kind() string { return "pixel" }
+func (desktopIconProber) Desc() string {
+	return "Finds icons on the desktop: compact clusters of colored pixels outside panels (coarse grid, then confirmed by sampling)."
+}
+func (desktopIconProber) Needs() []string { return nil }
+
+func (p desktopIconProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	const step = 16
+	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
+	if gw < 2 || gh < 2 {
+		return nil, nil
+	}
+	bg := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
+	if s := scope.Space; s != nil {
+		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
+	}
+	panels := obs.Evidence("desktop.panel")
+	inPanel := func(r Rect) bool {
+		for _, pn := range panels {
+			if pn.Rect.Pad(4).Overlaps(r) {
+				return true
+			}
+		}
+		return false
+	}
+	grid := make([]bool, gw*gh)
+	for gy := 0; gy < gh; gy++ {
+		for gx := 0; gx < gw; gx++ {
+			cell := Rect{X0: gx * step, Y0: gy * step, X1: (gx + 1) * step, Y1: (gy + 1) * step}
+			if inPanel(cell) {
+				continue
+			}
+			hits := 0
+			for _, off := range [][2]int{{4, 4}, {12, 4}, {4, 12}, {12, 12}, {8, 8}} {
+				if dist(px.At(min(obs.W-1, cell.X0+off[0]), min(obs.H-1, cell.Y0+off[1])), bg) > 48 {
+					hits++
+				}
+			}
+			grid[gy*gw+gx] = hits >= 2
+		}
+	}
+	var out []*Evidence
+	for _, c := range maskComponents(grid, gw, gh) {
+		cells := c.Area
+		if cells < 1 || cells > 40 {
+			continue
+		}
+		r := Rect{X0: c.Rect.X0 * step, Y0: c.Rect.Y0 * step, X1: c.Rect.X1 * step, Y1: c.Rect.Y1 * step}
+		if r.W() > 140 || r.H() > 140 || inPanel(r) {
+			continue
+		}
+		// Confirm: a compact colored picture, not a thin line of text.
+		var sat, n int
+		colors := map[uint32]int{}
+		for i := 0; i < 48; i++ {
+			x, y := r.X0+px.RNG().Intn(r.W()), r.Y0+px.RNG().Intn(r.H())
+			c := px.At(x, y)
+			if dist(c, bg) <= 48 {
+				continue
+			}
+			n++
+			mx, mn := int(c.R), int(c.R)
+			for _, v := range []int{int(c.G), int(c.B)} {
+				mx = max(mx, v)
+				mn = min(mn, v)
+			}
+			if mx-mn > 60 {
+				sat++
+			}
+			colors[uint32(c.R>>5)<<6|uint32(c.G>>5)<<3|uint32(c.B>>5)]++
+		}
+		if n < 6 {
+			continue
+		}
+		conf := 0.5
+		if float64(sat)/float64(n) >= 0.15 {
+			conf += 0.25
+		}
+		distinct := 0
+		for _, k := range colors {
+			if k >= max(2, n/10) {
+				distinct++
+			}
+		}
+		if distinct >= 2 {
+			conf += 0.15
+		}
+		// An icon usually has its name right below it; the name belongs to it.
+		if _, lines := px.TextLines(Rect{X0: r.X0 - 10, Y0: r.Y1 + 2, X1: r.X1 + 10, Y1: min(obs.H, r.Y1+26)}, 3); len(lines) >= 1 {
+			conf += 0.1
+			r.Y1 = lines[len(lines)-1].Rect.Y1
+		}
+		if conf < 0.6 {
+			continue
+		}
+		out = append(out, &Evidence{ConceptID: "desktop.icon", ProberID: p.ID(), Conf: round(clamp(conf, 0, 0.95), 2), Rect: r, At: time.Now(),
+			Details: map[string]any{"w": r.W(), "h": r.H(), "satShare": round(float64(sat)/float64(max(1, n)), 2), "colors": distinct, "shapeConf": 0.9, "contentRect": rectDetails(r)}})
+		// Its name: text lines in the lower part of the cluster.
+		lower := Rect{X0: max(0, r.X0-10), Y0: r.Y0 + r.H()*55/100, X1: r.X1 + 10, Y1: min(obs.H, r.Y1+4)}.Clamp(obs.W, obs.H)
+		if _, lines := px.TextLines(lower, 3); len(lines) > 0 {
+			name := lines[len(lines)-1].Rect
+			out = append(out, &Evidence{ConceptID: "desktop.label", ProberID: p.ID(), Conf: 0.75, Rect: name, At: time.Now(),
+				Details: map[string]any{"role": "icon-name", "contentRect": rectDetails(name)}})
+		}
+	}
+	return out, nil
+}
+
+// colorProber names the color of regions: the nearest color concept of the
+// graph, by RGB distance.
+type colorProber struct{}
+
+func (colorProber) ID() string   { return "pixel.color" }
+func (colorProber) Kind() string { return "pixel" }
+func (colorProber) Desc() string {
+	return "Names the dominant color of a region with the nearest color concept of the graph (by RGB distance)."
+}
+func (colorProber) Needs() []string {
+	return []string{"desktop.panel", "desktop.window", "desktop.window-header", "desktop.window-button", "desktop.menu", "desktop.button"}
+}
+
+func (p colorProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	s := scope.Space
+	if s == nil || scope.Anchor == nil || scope.Rect.Area() == 0 {
+		return nil, nil
+	}
+	type named struct {
+		id   string
+		rgb  rgb
+		dist int
+	}
+	// The region's color: reported by the prober that found it, else sampled.
+	region := px.RectEstimate(scope.Rect, 24, 24).Color
+	if v, ok := parseHexColor(scope.Anchor.DetailString("color")); ok {
+		region = v
+	}
+	best := named{dist: 1 << 30}
+	for _, c := range s.graph.Concepts() {
+		if c.Kind != KindColor || c.Attributes == nil {
+			continue
+		}
+		hex, _ := c.Attributes["rgb"].(string)
+		col, ok := parseHexColor(hex)
+		if !ok {
+			continue
+		}
+		if d := dist(region, col); d < best.dist {
+			best = named{c.ID, col, d}
+		}
+	}
+	if best.id == "" {
+		return nil, nil
+	}
+	conf := clamp(1-float64(best.dist)/300, 0, 0.98)
+	if conf < 0.5 {
+		return nil, nil
+	}
+	return []*Evidence{{ConceptID: best.id, ProberID: p.ID(), Conf: round(conf, 2), Rect: scope.Rect, At: time.Now(),
+		Details: map[string]any{"rgb": hexColor(best.rgb), "regionColor": hexColor(region), "distance": best.dist, "of": scope.Anchor.ConceptID}}}, nil
 }

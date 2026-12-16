@@ -166,6 +166,7 @@ type Observation struct {
 	Windows        string // X11 window list JSON (diagnostics only, never evidence)
 	CaptureLatency time.Duration
 	Hint           Rect         // area an expectation is looked for in (zero = whole screen)
+	StaticOnly     bool         // run only static probers (diff probers would mistake a change for the concept)
 	DiffRef        *Observation // frame that diff probers compare against (defaults to prev)
 
 	prev        *Observation

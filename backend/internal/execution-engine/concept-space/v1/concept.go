@@ -19,19 +19,23 @@ import (
 
 // Relation types used on graph edges.
 const (
-	RelIsA              = "is-a"       // subclass: From is a kind of To
-	RelRequires         = "requires"   // To must be present/true for From to exist
-	RelHasPart          = "has-part"   // From consists partly of To
-	RelLocated          = "located"    // From is spatially related (To = relation concept)
-	RelHasShape         = "has-shape"  // From's extent has the geometric form To
-	RelAffords          = "affords"    // From can receive the action To
-	RelExpect           = "expect"     // after an action on From, expect To within a time window
-	RelExcludes         = "excludes"   // From and To cannot both hold
-	RelIs               = "is"         // generic statement (beliefs about the environment)
-	RelCauses           = "causes"     // From brings about To
-	RelRepresents       = "represents" // From stands for To
-	RelDuration         = "duration"   // From typically takes the time span To
-	RelHasPropertyColor = "has-color"  // From carries the color To
+	RelIsA           = "is-a"           // subclass: From is a kind of To
+	RelRequires      = "requires"       // To must be present/true for From to exist
+	RelHasPart       = "has-part"       // From consists partly of To
+	RelLocated       = "located"        // From is spatially related (To = relation concept)
+	RelHasShape      = "has-shape"      // From's extent has the geometric form To
+	RelAffords       = "affords"        // From can receive the action To
+	RelExpect        = "expect"         // after an action on From, expect To within a time window
+	RelExcludes      = "excludes"       // From and To cannot both hold
+	RelIs            = "is"             // generic statement (beliefs about the environment)
+	RelCauses        = "causes"         // From brings about To
+	RelRepresents    = "represents"     // From stands for To
+	RelDuration      = "duration"       // From typically takes the time span To
+	RelHasColor      = "has-color"      // From is colored like To (To = color concept)
+	RelMeans         = "means"          // the goal From is achieved by the action To (parameters in Meta)
+	RelHasState      = "has-state"      // From can be in the state To
+	RelHasCoordinate = "has-coordinate" // From is positioned at To
+	RelUses          = "uses"           // performing From involves To (a device part)
 )
 
 // identificationRelations are the edges evaluated as a concept's requirement
@@ -154,23 +158,26 @@ const (
 	KindAction   = "action"   // actions the engine can perform
 	KindDesktop  = "desktop"  // desktop environment concepts
 	KindEnv      = "env"      // environment beliefs (fluid)
+	KindSoftware = "software" // programs and processes
+	KindColor    = "color"    // colors (with an rgb attribute)
 )
 
 // Concept is a node of the concept space. Its meaning is defined by its
 // edges; the description is kept deliberately minimal.
 type Concept struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Description   string   `json:"description"`
-	Kind          string   `json:"kind"`
-	Aliases       []string `json:"aliases,omitempty"`
-	Probers       []string `json:"probers,omitempty"`
-	Prior         float64  `json:"prior"`              // prior probability an instance is present on a screen
-	FalsePositive float64  `json:"falsePositive"`      // base rate of its evidence among random candidates
-	Assumed       float64  `json:"assumed,omitempty"`  // >0: taken as satisfied without probing (e.g. computer exists)
-	Salient       bool     `json:"salient,omitempty"`  // evaluated on every full observation
-	Taskable      bool     `json:"taskable,omitempty"` // can be the target of a task (resolvable by aliases)
-	Hidden        bool     `json:"hidden,omitempty"`   // not listed in "on screen" summaries
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Kind          string         `json:"kind"`
+	Aliases       []string       `json:"aliases,omitempty"`
+	Probers       []string       `json:"probers,omitempty"`
+	Prior         float64        `json:"prior"`                // prior probability an instance is present on a screen
+	FalsePositive float64        `json:"falsePositive"`        // base rate of its evidence among random candidates
+	Assumed       float64        `json:"assumed,omitempty"`    // >0: taken as satisfied without probing (e.g. computer exists)
+	Salient       bool           `json:"salient,omitempty"`    // evaluated on every full observation
+	Taskable      bool           `json:"taskable,omitempty"`   // can be the target of a task (resolvable by aliases)
+	Hidden        bool           `json:"hidden,omitempty"`     // not listed in "on screen" summaries
+	Attributes    map[string]any `json:"attributes,omitempty"` // intrinsic properties (e.g. the rgb of a color)
 }
 
 // Edge is a directed, probabilistic relation between two concepts.
@@ -186,6 +193,37 @@ type Edge struct {
 
 // Key returns a stable key for the edge.
 func (e Edge) Key() string { return e.From + "|" + e.Relation + ">" + e.To }
+
+// MetaStrings returns a list meta value; a single string counts as a list.
+func (e Edge) MetaStrings(key string) []string {
+	if e.Meta == nil {
+		return nil
+	}
+	switch v := e.Meta[key].(type) {
+	case string:
+		return []string{v}
+	case []string:
+		return v
+	case []any:
+		var out []string
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// MetaBool returns a boolean meta value.
+func (e Edge) MetaBool(key string) bool {
+	if e.Meta == nil {
+		return false
+	}
+	v, _ := e.Meta[key].(bool)
+	return v
+}
 
 // MetaString returns a string meta value ("" when absent).
 func (e Edge) MetaString(key string) string {
@@ -265,7 +303,14 @@ func (g *Graph) AddConcept(c *Concept) *Concept {
 
 // AddEdge adds a probabilistic relation; duplicate keys are ignored.
 func (g *Graph) AddEdge(from, to, relation string, p float64, meta map[string]any) *Edge {
-	e := &Edge{ID: from + "|" + relation + ">" + to, From: from, To: to, Relation: relation, P: clamp01(p), Meta: meta}
+	// Ways written for a kind of target ("means" edges with a scope) are
+	// distinct from the generic way of the same goal, so the scope is part
+	// of the edge id.
+	id := from + "|" + relation + ">" + to
+	if scope, ok := meta["scope"].(string); ok && scope != "" {
+		id += "@" + scope
+	}
+	e := &Edge{ID: id, From: from, To: to, Relation: relation, P: clamp01(p), Meta: meta}
 	if relation == RelHasPart || relation == RelLocated || relation == RelHasShape {
 		// Parts, locations and shapes usually enrich a concept rather than
 		// gate it; seeds opt into hard ones with meta {"hard": true}.

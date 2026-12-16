@@ -18,7 +18,8 @@ const snapshot = normalizeSnapshot({
     id: 'ep-1', taskId: 'task-1', request: 'open applications menu', phase: 'done', outcome: 'completed',
     summary: 'open applications menu: click applications button, menu appeared after 2507ms',
     startedAt: '2026-12-15T22:00:00Z', updatedAt: '2026-12-15T22:00:06Z',
-    target: { conceptId: 'desktop.applications-button', conceptName: 'applications button', actionId: 'act.click', actionName: 'click', by: 'local', confidence: 0.8, tokens: ['open', 'applications', 'menu'] },
+    target: { conceptId: 'desktop.applications-button', conceptName: 'applications button', actionId: 'act.open', actionName: 'open', by: 'local', confidence: 0.8, tokens: ['open', 'applications', 'menu'] },
+    plans: [{ goal: 'act.open', primitive: 'act.click', p: 0.85 }, { goal: 'act.open', primitive: 'act.double-click', p: 0.6, scope: 'desktop.icon' }],
     attempts: [{ index: 1, instanceId: 'i1', rect: { x0: 0, y0: 0, x1: 111, y1: 27 }, posterior: 1, actionId: 'act.click', at: '2026-12-15T22:00:02Z', outcome: 'met', latencyMs: 2507, chain: [] }],
     expectations: [{ conceptId: 'desktop.menu', conceptName: 'menu', relation: 'rel.below', minMs: 150, maxMs: 4000, status: 'met', actualMs: 2507, posterior: 0.85, rect: { x0: 12, y0: 35, x1: 157, y1: 276 }, test: { status: 'confirmed', n: 29, hits: 23, llr: 43.47, p: 1 }, polls: 4 }],
     onScreen: [{ id: 'i1', concept: 'desktop.applications-button', conceptName: 'applications button', rect: { x0: 0, y0: 0, x1: 111, y1: 27 }, anchor: { id: 'e2', concept: 'desktop.panel-button', prober: 'pixel.panel-items', conf: 0.9, rect: { x0: 0, y0: 0, x1: 111, y1: 27 } }, prior: 0.35, logOdds: 7.1, posterior: 0.999, identified: true, chain: [], firstSeen: '2026-12-15T22:00:00Z', confirmations: 1 }],
@@ -47,10 +48,12 @@ describe('ConceptSpacePanel', () => {
     render(<ConceptSpacePanel sessionId="s1" sessionIp="10.0.0.1" isOpen snapshot={snapshot} episodes={[]} busy={false} onObserve={onObserve} />);
     expect(screen.getByText('open applications menu')).toBeTruthy();
     expect(screen.getAllByText('applications button').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('click').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('open').length).toBeGreaterThan(0);
     expect(screen.getByText(/menu appeared after 2507ms/)).toBeTruthy();
     expect(screen.getByText(/expected 150ms – 4.00s/)).toBeTruthy();
     expect(screen.getByText(/test confirmed · 23\/29 · LLR 43\.5/)).toBeTruthy();
+    expect(screen.getByText('open by click · p 0.85')).toBeTruthy();
+    expect(screen.getByText('open by double-click (for icon) · p 0.60')).toBeTruthy();
     expect(screen.getByText(/confirmed after 2\.51s/)).toBeTruthy();
   });
 

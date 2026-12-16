@@ -101,7 +101,7 @@ func SeedGraph() *Graph {
 	add("geo.dot", "dot", "a form with position but no extent", KindGeo, prior(0.6), fpr(0.5))
 	add("geo.line", "line", "a form with length but no width", KindGeo, prior(0.7), fpr(0.5))
 	add("geo.rectangle", "rectangle", "a form with four straight edges and four right angles", KindGeo, prior(0.8), fpr(0.6), probes("pixel.regions"))
-	add("geo.square", "square", "a rectangle with four equal sides", KindGeo, prior(0.5), fpr(0.5), probes("pixel.regions"))
+	add("geo.square", "square", "a rectangle with four equal sides", KindGeo, prior(0.5), fpr(0.08), probes("pixel.regions"))
 	add("geo.triangle", "triangle", "a form with three straight edges", KindGeo, prior(0.2), fpr(0.4))
 	add("geo.ring", "ring", "a form bounded by a closed curved line", KindGeo, prior(0.3), fpr(0.4))
 	for _, id := range []string{"geo.dot", "geo.line", "geo.rectangle", "geo.triangle", "geo.ring"} {
@@ -156,17 +156,17 @@ func SeedGraph() *Graph {
 	add("desktop-environment", "desktop environment", "the software that draws a desktop: windows, panels, icons", KindDesktop, prior(0.9), fpr(0.3), assumed(0.98))
 	add("xfce", "Xfce", "a desktop environment", KindDesktop, prior(0.5), fpr(0.2))
 	add("desktop", "desktop", "the background of the screen", KindDesktop, prior(0.9), fpr(0.4))
-	add("desktop.cursor", "cursor", "the pointer moved by the mouse", KindDesktop, prior(0.95), fpr(0.2), probes("x.cursor"), salient())
+	add("desktop.cursor", "cursor", "the pointer moved by the mouse", KindDesktop, prior(0.95), fpr(0.2), probes("x.cursor"), aliases("cursor", "mouse pointer", "pointer"), salient(), taskable())
 	add(CPanel, "panel", "a long strip at a screen edge that holds buttons", KindDesktop, prior(0.8), fpr(0.15), probes("pixel.panel", "pixel.regions"), salient())
-	add("desktop.dock", "dock", "a short panel, usually at the bottom", KindDesktop, prior(0.5), fpr(0.2))
+	add("desktop.dock", "dock", "a short panel, usually at the bottom", KindDesktop, prior(0.5), fpr(0.2), aliases("dock"), taskable())
 	add("desktop.button", "button", "a rectangle that reacts to a click", KindDesktop, prior(0.5), fpr(0.3), aliases("button"), taskable())
-	add(CPanelButton, "panel button", "a button inside a panel", KindDesktop, prior(0.6), fpr(0.25), probes("pixel.panel-items"), salient())
+	add(CPanelButton, "panel button", "a button inside a panel", KindDesktop, prior(0.6), fpr(0.25), probes("pixel.panel-items"), aliases("panel button"), salient(), taskable())
 	add(CLabel, "text", "a run of glyph-like pixel clusters: text (which word is a learned pixel pattern)", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.text"), salient())
-	add(CIcon, "icon", "a small picture that stands for something", KindDesktop, prior(0.6), fpr(0.15), probes("pixel.icon"), salient())
-	add(CMenu, "menu", "a popup list of choices", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu"), salient())
-	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions"), salient())
-	add("desktop.window-header", "header", "the strip at the top of a window with its title and buttons", KindDesktop, prior(0.8), fpr(0.3))
-	add("desktop.window-button", "window button", "a button in a window header", KindDesktop, prior(0.7), fpr(0.3))
+	add(CIcon, "icon", "a small picture that stands for something: a program, a file, a folder", KindDesktop, prior(0.6), fpr(0.15), probes("pixel.icon", "pixel.desktop-icon"), aliases("icon", "desktop icon"), salient(), taskable())
+	add(CMenu, "menu", "a list of choices that pops up on the screen", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu", "pixel.popup"), aliases("menu"), salient(), taskable())
+	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions"), aliases("window"), salient(), taskable())
+	add("desktop.window-header", "header", "the strip at the top of a window with its title and buttons", KindDesktop, prior(0.8), fpr(0.3), probes("pixel.header"), salient())
+	add("desktop.window-button", "window button", "a button in a window header", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.header-buttons"), salient())
 	add("desktop.window-button.close", "close button", "closes the window", KindDesktop, prior(0.8), fpr(0.1))
 	add("desktop.window-button.maximize", "maximize button", "makes the window fill the screen", KindDesktop, prior(0.7), fpr(0.1))
 	add("desktop.window-button.minimize", "minimize button", "hides the window", KindDesktop, prior(0.7), fpr(0.1))
@@ -178,7 +178,7 @@ func SeedGraph() *Graph {
 	e("linux", "operating-system", RelIsA, 1.0, nil)
 	e("linux", "computer", RelRequires, 1.0, nil)
 	e("pixel", "not-physical", RelIsA, 0.7, nil)
-	e("pixel", "color", RelHasPropertyColor, 0.95, nil)
+	e("pixel", "color", RelHasColor, 0.95, nil)
 	e("image", "not-physical", RelIsA, 1.0, nil)
 	e("image", "pixel", RelHasPart, 1.0, map[string]any{"hard": true})
 	e("image", "display", RelRequires, 0.95, nil)
@@ -254,7 +254,8 @@ func SeedGraph() *Graph {
 	e(CApplicationsButton, CLabel, RelRequires, 0.7, map[string]any{"optional": true, "where": map[string]any{"glyphs": 5}})
 	e(CApplicationsButton, CIcon, RelHasPart, 0.6, map[string]any{"optional": true})
 	e(CApplicationsButton, "rel.left-end", RelLocated, 0.8, map[string]any{"of": CPanel})
-	e(CApplicationsButton, CMenu, RelExpect, 0.9, map[string]any{"after": CAbstractActClick, "minMs": 150, "maxMs": 4000, "spatial": "rel.below"})
+	e(CApplicationsButton, CMenu, RelExpect, 0.9, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.below"})
+	e(CApplicationsButton, "act.open", RelAffords, 0.95, nil)
 
 	// ---- Environment beliefs (fluid) ----------------------------------------
 	add(CCommonShape, "most common shape", "the geometric form most often seen on this desktop; learned from observation", KindEnv, prior(0.5), fpr(0.5), hidden())
@@ -265,5 +266,299 @@ func SeedGraph() *Graph {
 	for _, pos := range []string{"top", "bottom", "left", "right"} {
 		e("env.panel-position", "rel."+pos, RelIs, map[string]float64{"top": 0.8, "bottom": 0.4, "left": 0.05, "right": 0.05}[pos], nil)
 	}
+	seedDesktopWorld(g)
 	return g
+}
+
+// seedDesktopWorld extends the concept space with everything a Linux desktop
+// is made of: programs and processes, the programs a desktop has, icons and
+// launchers, menus and context menus, window structure, the mouse and
+// coordinates, the actions the engine can perform, states, colors and the
+// background. Goals are actions; a goal is reached through `means` edges
+// (which primitive action achieves it, for which kind of target), never
+// through code specific to a concept.
+func seedDesktopWorld(g *Graph) {
+	add := func(id, name, desc, kind string, opts ...conceptOpt) {
+		c := &Concept{ID: id, Name: name, Description: desc, Kind: kind}
+		for _, o := range opts {
+			o(c)
+		}
+		g.AddConcept(c)
+	}
+	attr := func(k string, v any) conceptOpt {
+		return func(c *Concept) {
+			if c.Attributes == nil {
+				c.Attributes = map[string]any{}
+			}
+			c.Attributes[k] = v
+		}
+	}
+	e := g.AddEdge
+
+	// ---- States: what goals want concepts to be in --------------------------
+	states := []struct{ id, name, desc string }{
+		{"state.running", "running", "a program being executed"}, {"state.stopped", "stopped", "not running"},
+		{"state.visible", "visible", "shown on the screen"}, {"state.hidden", "hidden", "not shown but still there"},
+		{"state.minimized", "minimized", "a window hidden from the screen, shown only as a button"},
+		{"state.maximized", "maximized", "a window filling the screen"}, {"state.open", "open", "shown and waiting for input"},
+		{"state.closed", "closed", "no longer shown"}, {"state.focused", "focused", "receiving keyboard input"},
+		{"state.selected", "selected", "marked for the next action"}, {"state.hovered", "hovered", "under the cursor"},
+		{"state.pressed", "pressed", "held down by a mouse button"},
+	}
+	for _, st := range states {
+		add(st.id, st.name, st.desc, KindAbstract, hidden())
+		e(st.id, "state", RelIsA, 0.95, nil)
+	}
+
+	// ---- Actions: goals and primitives -----------------------------------------
+	add("act.open", "open", "make something start to exist on screen or run", KindAction, aliases("open", "launch", "start", "run", "show", "display"))
+	add("act.close", "close", "make something stop being shown", KindAction, aliases("close", "dismiss", "hide", "cancel"))
+	add("act.minimize", "minimize", "hide a window but keep its program running", KindAction, aliases("minimize"))
+	add("act.maximize", "maximize", "make a window fill the screen", KindAction, aliases("maximize"))
+	add("act.right-click", "right click", "press and release the right mouse button", KindAction, aliases("right click", "right-click", "context"))
+	add("act.double-click", "double click", "click twice quickly", KindAction, aliases("double click", "double-click"))
+	add("act.drag", "drag", "press, move and release to carry something to a new place", KindAction, aliases("drag", "drop", "reposition"))
+	add("act.scroll", "scroll", "turn the mouse wheel to see more", KindAction, aliases("scroll", "swipe"))
+	for _, id := range []string{"act.open", "act.close", "act.minimize", "act.maximize", "act.right-click", "act.double-click", "act.drag", "act.scroll"} {
+		e(id, "action", RelIsA, 1.0, nil)
+	}
+	e("act.open", "state.open", RelCauses, 0.95, nil)
+	e("act.close", "state.closed", RelCauses, 0.95, nil)
+	e("act.minimize", "state.minimized", RelCauses, 0.95, nil)
+	e("act.maximize", "state.maximized", RelCauses, 0.95, nil)
+	e("act.click", "state.pressed", RelCauses, 0.9, nil)
+	e("act.right-click", "change", RelCauses, 0.9, nil)
+	e("act.drag", "change", RelCauses, 0.95, nil)
+	e("act.scroll", "change", RelCauses, 0.95, nil)
+	e("act.drag", "time", RelRequires, 1.0, nil)
+	e("act.double-click", "time.short", RelDuration, 0.9, map[string]any{"minMs": 50, "maxMs": 300})
+	e("act.right-click", "time.short", RelDuration, 0.9, map[string]any{"minMs": 50, "maxMs": 300})
+	e("act.open", "time.medium", RelDuration, 0.8, map[string]any{"minMs": 100, "maxMs": 4000})
+	e("act.close", "time.short", RelDuration, 0.8, map[string]any{"minMs": 50, "maxMs": 1500})
+
+	// How goals are reached. Scope limits a method to targets that are a kind
+	// of the scope concept; methods without a scope are generic. The engine
+	// tries the most probable method first and falls back to the next one.
+	e("act.open", "act.click", RelMeans, 0.85, nil)
+	e("act.open", "act.double-click", RelMeans, 0.6, map[string]any{"scope": "desktop.icon"})
+	e("act.close", "act.key", RelMeans, 0.9, map[string]any{"scope": "desktop.menu", "key": "esc"})
+	e("act.close", "act.click", RelMeans, 0.5, map[string]any{"scope": "desktop.menu", "where": "outside"})
+	e("act.close", "act.click", RelMeans, 0.8, map[string]any{"scope": "desktop.window", "target": "desktop.window-button.close"})
+	e("act.close", "act.key", RelMeans, 0.6, map[string]any{"scope": "desktop.window", "key": "alt+f4"})
+	e("act.minimize", "act.click", RelMeans, 0.8, map[string]any{"scope": "desktop.window", "target": "desktop.window-button.minimize"})
+	e("act.maximize", "act.click", RelMeans, 0.8, map[string]any{"scope": "desktop.window", "target": "desktop.window-button.maximize"})
+	e("act.move", "act.move", RelMeans, 0.9, nil)
+	e("act.type", "act.type", RelMeans, 0.9, nil)
+
+	// ---- Mouse, coordinates, cursor ------------------------------------------
+	add("mouse", "mouse", "a physical device that moves the cursor; it has buttons and a wheel", KindDesktop, aliases("mouse", "mice"))
+	add("mouse.button", "mouse button", "a button of the mouse that can be pressed", KindDesktop, hidden())
+	add("mouse.button.left", "left mouse button", "the mouse button used to click", KindDesktop, hidden())
+	add("mouse.button.right", "right mouse button", "the mouse button used for context menus", KindDesktop, hidden())
+	add("mouse.wheel", "mouse wheel", "the wheel between the mouse buttons, used to scroll", KindDesktop, hidden())
+	add("coordinate", "coordinate", "a pair of numbers (x, y) naming a point of the screen", KindAbstract, aliases("coordinate", "coordinates", "position"))
+	add("screen-point", "screen point", "a place on the display, named by a coordinate", KindDesktop, hidden())
+	e("mouse", "physical", RelIsA, 1.0, nil)
+	e("mouse", "object", RelIsA, 1.0, nil)
+	e("mouse.button", "physical", RelIsA, 1.0, nil)
+	e("mouse", "mouse.button", RelHasPart, 0.95, map[string]any{"hard": true})
+	e("mouse", "mouse.wheel", RelHasPart, 0.7, nil)
+	for _, id := range []string{"mouse.button.left", "mouse.button.right"} {
+		e(id, "mouse.button", RelIsA, 0.95, nil)
+	}
+	e("mouse.wheel", "physical", RelIsA, 1.0, nil)
+	e("mouse", "desktop.cursor", RelCauses, 0.98, map[string]any{"note": "moving the mouse moves the cursor"})
+	e("act.click", "mouse.button.left", RelUses, 0.95, nil)
+	e("act.double-click", "mouse.button.left", RelUses, 0.95, nil)
+	e("act.right-click", "mouse.button.right", RelUses, 0.95, nil)
+	e("act.scroll", "mouse.wheel", RelUses, 0.8, nil)
+	e("act.drag", "mouse.button.left", RelUses, 0.95, nil)
+	e("act.move", "mouse", RelUses, 0.9, nil)
+	e("coordinate", "information", RelIsA, 0.9, nil)
+	e("coordinate", "number", RelHasPart, 1.0, map[string]any{"count": 2, "note": "x and y"})
+	e("screen-point", "coordinate", RelHasCoordinate, 1.0, nil)
+	e("screen-point", "rel.inside", RelLocated, 1.0, map[string]any{"of": "display"})
+	for _, id := range []string{"desktop.cursor", "desktop.icon", "desktop.window", "desktop.menu", "desktop.button", "geo.dot"} {
+		e(id, "coordinate", RelHasCoordinate, 0.95, nil)
+	}
+	e("desktop.cursor", "state.hovered", RelCauses, 0.9, map[string]any{"note": "what is under the cursor is hovered"})
+
+	// ---- Programs and processes ------------------------------------------------
+	add("program", "program", "software that does something for the user; it has to be started to run", KindSoftware,
+		aliases("program", "application", "app", "software"), taskable())
+	add("process", "process", "a program being executed by the operating system", KindSoftware, aliases("process"), taskable())
+	e("program", "not-physical", RelIsA, 1.0, nil)
+	e("program", "information", RelIsA, 0.8, nil)
+	e("program", "operating-system", RelRequires, 1.0, map[string]any{"hard": true})
+	e("program", "act.open", RelAffords, 0.95, nil)
+	e("program", "act.close", RelAffords, 0.9, nil)
+	e("program", "state.running", RelHasState, 0.5, nil)
+	e("program", "state.stopped", RelHasState, 0.5, nil)
+	e("program", "process", RelHasPart, 0.5, map[string]any{"note": "only while it is running"})
+	e("program", "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.open"}, "minMs": 300, "maxMs": 8000})
+	e("process", "not-physical", RelIsA, 1.0, nil)
+	e("process", "program", RelRequires, 1.0, map[string]any{"hard": true})
+	e("process", "operating-system", RelRequires, 1.0, map[string]any{"hard": true})
+	e("process", "time", RelRequires, 0.9, nil)
+	e("process", "state.running", RelHasState, 1.0, nil)
+	// A program is started by opening it: clicking an icon or launcher that
+	// stands for it, or typing its command in a terminal.
+	e("act.open", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
+	e("act.open", "act.double-click", RelMeans, 0.5, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
+	e("act.open", "act.type", RelMeans, 0.4, map[string]any{"scope": "program", "target": "desktop.terminal", "requires": "desktop.terminal", "note": "run its command in a terminal"})
+
+	add("desktop.file-manager", "file manager", "a program that shows files and folders", KindSoftware, aliases("file manager", "files", "file browser"), taskable())
+	add("desktop.terminal", "terminal", "a program in which you type commands to the operating system", KindSoftware, aliases("terminal", "console", "command line", "shell"), taskable())
+	add("desktop.web-browser", "web browser", "a program that shows web pages", KindSoftware, aliases("browser", "web browser", "firefox", "internet"), taskable())
+	add("desktop.text-editor", "text editor", "a program to write and change text files", KindSoftware, aliases("text editor", "editor", "notepad"), taskable())
+	for _, id := range []string{"desktop.file-manager", "desktop.terminal", "desktop.web-browser", "desktop.text-editor"} {
+		e(id, "program", RelIsA, 0.95, nil)
+		e(id, "desktop.window", RelHasPart, 0.9, map[string]any{"optional": true})
+		e(id, "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.open"}, "minMs": 300, "maxMs": 8000})
+	}
+	add("desktop.text-area", "text area", "a region filled with lines of text", KindDesktop)
+	e("desktop.text-area", "image", RelIsA, 0.9, nil)
+	e("desktop.text-area", "desktop.label", RelHasPart, 0.9, map[string]any{"count": -1, "note": "many lines"})
+	e("desktop.terminal", "desktop.text-area", RelHasPart, 0.8, map[string]any{"optional": true})
+	e("desktop.terminal", "act.type", RelAffords, 0.9, nil)
+	e("desktop.terminal", "act.open", RelAffords, 0.95, nil)
+	add("desktop.text-field", "text field", "a box you type text into", KindDesktop, aliases("text field", "input", "search box", "search field", "search bar"), taskable())
+	e("desktop.text-field", "not-physical", RelIsA, 1.0, nil)
+	e("desktop.text-field", "geo.rectangle", RelRequires, 0.9, map[string]any{"optional": true})
+	e("desktop.text-field", "act.type", RelAffords, 0.95, nil)
+	e("desktop.text-field", "act.click", RelAffords, 0.9, nil)
+
+	// ---- Icons and launchers ----------------------------------------------------
+	e("desktop.icon", "desktop.label", RelHasPart, 0.9, map[string]any{"optional": true, "note": "an icon usually has its name under it"})
+	e("desktop.icon", "rel.inside", RelLocated, 0.6, map[string]any{"of": "desktop", "optional": true})
+	for _, id := range []string{"desktop.icon", "desktop.launcher"} {
+		e(id, "act.click", RelAffords, 0.9, nil)
+		e(id, "act.double-click", RelAffords, 0.8, nil)
+		e(id, "act.right-click", RelAffords, 0.9, nil)
+		e(id, "act.open", RelAffords, 0.9, nil)
+		e(id, "desktop.window", RelExpect, 0.6, map[string]any{"after": []string{"act.open", "act.double-click"}, "minMs": 300, "maxMs": 8000})
+		e(id, "desktop.context-menu", RelExpect, 0.7, map[string]any{"after": []string{"act.right-click"}, "minMs": 100, "maxMs": 1500, "spatial": "rel.near"})
+	}
+	add("desktop.launcher", "launcher", "a panel or dock item that starts a program", KindDesktop, aliases("launcher", "dock item"), taskable())
+	e("desktop.launcher", "desktop.panel-button", RelIsA, 0.95, nil)
+	e("desktop.launcher", "desktop.icon", RelIsA, 0.7, nil)
+	e("desktop.launcher", "program", RelRepresents, 0.9, nil)
+	e("desktop.icon", "program", RelRepresents, 0.5, nil)
+	e("desktop.dock", "desktop.launcher", RelHasPart, 0.8, map[string]any{"optional": true})
+
+	// ---- Menus: dropdowns and context menus ----------------------------------
+	e("desktop.menu", "act.close", RelAffords, 0.95, nil)
+	e("desktop.menu", "desktop.label", RelHasPart, 0.8, map[string]any{"optional": true, "count": -1, "note": "the menu entries"})
+	e("desktop.menu", "desktop.icon", RelHasPart, 0.5, map[string]any{"optional": true})
+	e("desktop.menu", "state.open", RelHasState, 0.5, nil)
+	e("desktop.menu", "not-exist", RelExpect, 0.9, map[string]any{"after": []string{"act.close"}, "minMs": 100, "maxMs": 1500, "gone": true})
+	add("desktop.context-menu", "context menu", "a menu that appears where you right-click, offering actions for that spot", KindDesktop,
+		aliases("context menu", "right click menu", "right-click menu", "popup menu"), taskable())
+	e("desktop.context-menu", "desktop.menu", RelIsA, 0.95, nil)
+	e("desktop.context-menu", "not-exist", RelExpect, 0.9, map[string]any{"after": []string{"act.close"}, "minMs": 100, "maxMs": 1500, "gone": true})
+	add("desktop.dropdown", "dropdown", "a menu that opens from a button or a field", KindDesktop, aliases("dropdown", "dropdown menu", "combo box"), taskable())
+	e("desktop.dropdown", "desktop.menu", RelIsA, 0.95, nil)
+	for _, id := range []string{"desktop.menu", "desktop.context-menu", "desktop.dropdown"} {
+		e(id, "background", RelHasPart, 0.8, map[string]any{"optional": true})
+		e(id, "color.white", RelHasColor, 0.6, map[string]any{"optional": true})
+		e(id, "color.grey", RelHasColor, 0.2, map[string]any{"optional": true})
+	}
+
+	// ---- Windows: their structure ---------------------------------------------
+	add("desktop.window-content", "window content", "the area of a window below its header, where the program shows things", KindDesktop, hidden())
+	add("desktop.window-title", "window title", "the text in a window header that names the window or its program", KindDesktop, hidden())
+	add("desktop.window-border", "window border", "the frame around a window", KindDesktop, hidden())
+	add("desktop.dialog", "dialog", "a small window that asks something or reports something", KindDesktop, aliases("dialog", "dialog box", "popup"), taskable())
+	e("desktop.window-content", "image", RelIsA, 0.95, nil)
+	e("desktop.window", "desktop.window-content", RelHasPart, 0.95, map[string]any{"optional": true})
+	e("desktop.window-content", "rel.below", RelLocated, 0.9, map[string]any{"of": "desktop.window-header", "optional": true})
+	e("desktop.window-title", "desktop.label", RelIsA, 0.95, nil)
+	e("desktop.window-header", "desktop.window-title", RelHasPart, 0.9, map[string]any{"optional": true})
+	e("desktop.window-title", "rel.left", RelLocated, 0.8, map[string]any{"of": "desktop.window-header", "optional": true})
+	e("desktop.window-border", "not-physical", RelIsA, 1.0, nil)
+	e("desktop.window-border", "geo.rectangle", RelHasShape, 0.9, nil)
+	e("desktop.window", "desktop.window-border", RelHasPart, 0.7, map[string]any{"optional": true})
+	e("desktop.dialog", "desktop.window", RelIsA, 0.9, nil)
+	for _, id := range []string{"desktop.window", "desktop.dialog"} {
+		e(id, "act.close", RelAffords, 0.9, nil)
+		e(id, "act.minimize", RelAffords, 0.7, nil)
+		e(id, "act.maximize", RelAffords, 0.7, nil)
+		e(id, "act.click", RelAffords, 0.9, nil)
+		e(id, "state.visible", RelHasState, 0.9, nil)
+		e(id, "state.minimized", RelHasState, 0.1, nil)
+		e(id, "state.maximized", RelHasState, 0.2, nil)
+		e(id, "state.focused", RelHasState, 0.3, nil)
+		e(id, "not-exist", RelExpect, 0.9, map[string]any{"after": []string{"act.close"}, "minMs": 100, "maxMs": 2500, "gone": true})
+		e(id, "change", RelExpect, 0.8, map[string]any{"after": []string{"act.minimize", "act.maximize"}, "minMs": 100, "maxMs": 2500})
+		e(id, "background", RelHasPart, 0.8, map[string]any{"optional": true})
+		e(id, "color.white", RelHasColor, 0.6, map[string]any{"optional": true})
+		e(id, "color.black", RelHasColor, 0.25, map[string]any{"optional": true})
+	}
+	e("desktop.window-header", "color.grey", RelHasColor, 0.4, map[string]any{"optional": true})
+	e("desktop.window-header", "color.black", RelHasColor, 0.3, map[string]any{"optional": true})
+	e("desktop.window-header", "color.white", RelHasColor, 0.3, map[string]any{"optional": true})
+	e("desktop.window-button", "act.close", RelAffords, 0.9, nil)
+	for id, aliases := range map[string][]string{
+		"desktop.window-button.close":    {"close button", "x button"},
+		"desktop.window-button.maximize": {"maximize button", "square button"},
+		"desktop.window-button.minimize": {"minimize button", "minus button"},
+	} {
+		if c, ok := g.Get(id); ok {
+			c.Aliases = append(c.Aliases, aliases...)
+			c.Taskable = true
+		}
+	}
+
+	// ---- Colors and background ---------------------------------------------------
+	colors := []struct {
+		id, name, desc, rgb string
+	}{
+		{"color.black", "black", "the darkest color, no light", "#000000"}, {"color.white", "white", "the lightest color, all light", "#ffffff"},
+		{"color.grey", "grey", "between black and white", "#808080"}, {"color.light-grey", "light grey", "a grey close to white", "#d0d0d0"},
+		{"color.dark-grey", "dark grey", "a grey close to black", "#404040"}, {"color.red", "red", "the color of blood and stop signs", "#e02020"},
+		{"color.green", "green", "the color of plants and go", "#20a020"}, {"color.blue", "blue", "the color of the sky and links", "#2060e0"},
+		{"color.yellow", "yellow", "the color of the sun and warnings", "#f0e000"}, {"color.orange", "orange", "between yellow and red", "#f08020"},
+		{"color.purple", "purple", "between red and blue", "#8020c0"}, {"color.brown", "brown", "the color of wood and earth", "#805020"},
+	}
+	for _, c := range colors {
+		add(c.id, c.name, c.desc, KindColor, attr("rgb", c.rgb))
+		e(c.id, "color", RelIsA, 1.0, nil)
+	}
+	add("background", "background", "what is behind everything else on a surface", KindDesktop, hidden())
+	e("background", "image", RelIsA, 0.9, nil)
+	e("desktop", "background", RelIsA, 0.95, nil)
+	add("desktop.wallpaper", "wallpaper", "the picture shown as the background of the desktop", KindDesktop, hidden())
+	e("desktop.wallpaper", "image", RelIsA, 1.0, nil)
+	e("desktop.wallpaper", "background", RelIsA, 0.9, nil)
+	e("desktop", "desktop.wallpaper", RelHasPart, 0.6, map[string]any{"optional": true})
+	for _, c := range []struct {
+		to string
+		p  float64
+	}{
+		{"color.black", 0.35}, {"color.blue", 0.2}, {"color.green", 0.1},
+	} {
+		e("desktop", c.to, RelHasColor, c.p, map[string]any{"optional": true})
+	}
+	for _, c := range []struct {
+		to string
+		p  float64
+	}{
+		{"color.grey", 0.5}, {"color.black", 0.25}, {"color.light-grey", 0.15}, {"color.white", 0.1},
+	} {
+		e("desktop.panel", c.to, RelHasColor, c.p, map[string]any{"optional": true})
+	}
+	for _, c := range []struct {
+		to string
+		p  float64
+	}{
+		{"color.black", 0.5}, {"color.white", 0.4}, {"color.dark-grey", 0.3},
+	} {
+		e("desktop.label", c.to, RelHasColor, c.p, map[string]any{"optional": true})
+	}
+	e("desktop.button", "color.light-grey", RelHasColor, 0.5, map[string]any{"optional": true})
+	e("desktop.button", "color.grey", RelHasColor, 0.3, map[string]any{"optional": true})
+	// Everything on screen has a color; the regions probers report it.
+	for _, id := range []string{"desktop.panel", "desktop.window", "desktop.window-header", "desktop.menu", "desktop.button"} {
+		e(id, "color", RelHasColor, 0.98, nil)
+	}
 }
