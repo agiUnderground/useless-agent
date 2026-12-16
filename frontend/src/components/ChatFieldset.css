@@ -497,8 +497,6 @@
   70% { box-shadow: 0 0 0 8px rgba(229, 72, 77, 0); transform: scale(1); }
   100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0); transform: scale(1); }
 }
-  50% { opacity: 0.45; }
-}
 
 /** Voice input left of Send, on one row: the microphone is a small square
  *  as tall as Send; Send takes all the remaining width. */
