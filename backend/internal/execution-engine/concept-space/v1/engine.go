@@ -438,9 +438,18 @@ func (r *Runner) Run(ctx context.Context) error {
 		map[string]interface{}{"action": "resolve", "actionSequenceId": 1, "inputString": fmt.Sprintf("%s / %s", res.ConceptID, res.ActionID)})
 	r.event("resolve", res.ConceptID, "", fmt.Sprintf("%s (%s, p=%.2f)", goal, res.By, res.Confidence))
 
+	// A request may name the action itself ("close all windows" is the
+	// action close-all): what is meant is that action, on the whole desktop.
+	if res.ConceptID != res.ActionID && r.s.graph.IsA(res.ConceptID, "action") {
+		r.event("resolve", res.ConceptID, "", fmt.Sprintf("the request names the action itself: %s", res.ConceptID))
+		res.ActionID, res.ActOn, res.Params = res.ConceptID, "", map[string]any{}
+	}
 	actOn := res.ActOn
 	if actOn == "" {
 		actOn = res.ConceptID
+	}
+	if r.s.graph.IsA(actOn, "action") {
+		actOn = "display"
 	}
 	res.ActOn = actOn
 	// Before anything is tried: can this be at all, and what would a
