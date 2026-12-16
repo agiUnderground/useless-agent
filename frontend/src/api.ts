@@ -73,6 +73,7 @@ export interface InventoryServer {
   updatedAt: number;
   /** Row backed by a temporary Docker container (see createDisposableContainer). */
   isDisposable?: boolean;
+  desktop?: string;
   /** Docker container id of a disposable row; destroyed with the row. */
   containerId?: string;
 }

@@ -532,6 +532,19 @@
   border-color: rgba(124, 192, 232, 0.34);
 }
 
+/* The desktop of a disposable: Plasma in blue, Xfce in mint. */
+.inventory-badge-desktop-kde {
+  border-color: rgba(124, 150, 232, 0.4);
+  background: rgba(124, 150, 232, 0.14);
+  color: #a5b4fc;
+}
+
+.inventory-badge-desktop-xfce {
+  border-color: rgba(95, 211, 160, 0.4);
+  background: rgba(95, 211, 160, 0.12);
+  color: #5fd3a0;
+}
+
 .inventory-badge {
   flex-shrink: 0;
   padding: 0 7px;

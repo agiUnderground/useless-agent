@@ -134,6 +134,20 @@ func (c *Client) Create(ctx context.Context, owner string, seedConfig []byte, im
 	return &out, nil
 }
 
+// List returns the ids of the disposable containers that exist.
+func (c *Client) List(ctx context.Context) ([]string, error) {
+	if !c.Configured() {
+		return nil, ErrNotConfigured
+	}
+	var out struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/containers", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.IDs, nil
+}
+
 // Delete removes a disposable container and its data volume.
 func (c *Client) Delete(ctx context.Context, containerID string) error {
 	if !c.Configured() {

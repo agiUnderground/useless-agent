@@ -153,14 +153,16 @@ type InventoryServer struct {
 	// destroyed together with the row.
 	IsDisposable bool   `json:"isDisposable"`
 	ContainerID  string `json:"containerId,omitempty"`
+	// Desktop names the desktop environment of a disposable ("kde", "xfce").
+	Desktop string `json:"desktop,omitempty"`
 }
 
 // inventoryColumns lists the inventory_servers columns in scan order.
-const inventoryColumns = `id, name, ip, description, created_at, updated_at, is_disposable, container_id`
+const inventoryColumns = `id, name, ip, description, created_at, updated_at, is_disposable, container_id, desktop`
 
 func scanInventory(row interface{ Scan(dest ...any) error }) (*InventoryServer, error) {
 	var s InventoryServer
-	err := row.Scan(&s.ID, &s.Name, &s.IP, &s.Description, &s.CreatedAt, &s.UpdatedAt, &s.IsDisposable, &s.ContainerID)
+	err := row.Scan(&s.ID, &s.Name, &s.IP, &s.Description, &s.CreatedAt, &s.UpdatedAt, &s.IsDisposable, &s.ContainerID, &s.Desktop)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +289,7 @@ func InitDB(dbPath string) error {
 		updated_at INTEGER NOT NULL,
 		is_disposable INTEGER NOT NULL DEFAULT 0,
 		container_id TEXT NOT NULL DEFAULT '',
+		desktop TEXT NOT NULL DEFAULT '',
 		FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 	);
 	`
@@ -304,6 +307,8 @@ func InitDB(dbPath string) error {
 		`ALTER TABLE workspaces ADD COLUMN token_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE workspaces ADD COLUMN network_usage INTEGER NOT NULL DEFAULT 0;`,
 		`ALTER TABLE inventory_servers ADD COLUMN is_disposable INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE inventory_servers ADD COLUMN container_id TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE inventory_servers ADD COLUMN desktop TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE inventory_servers ADD COLUMN container_id TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE workspace_tasks ADD COLUMN execution_engine TEXT NOT NULL DEFAULT '';`,
 		`ALTER TABLE workspace_tasks ADD COLUMN execution_engine_version TEXT NOT NULL DEFAULT '';`,
@@ -819,6 +824,34 @@ func SaveWorkspaceState(userID, workspaceID string, sessions []WorkspaceSession,
 }
 
 // ListInventory returns all inventory servers for userID.
+// DeleteMissingDisposableInventoryServers removes the rows of disposable
+// containers that no longer exist (purged by a docker-controller restart):
+// their address is handed to the next container, so a stale row would show
+// somebody else's desktop. With no ids every disposable row goes.
+func DeleteMissingDisposableInventoryServers(ids []string) (int64, error) {
+	conn, err := getDB()
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		res, err := conn.Exec(`DELETE FROM inventory_servers WHERE is_disposable = 1`)
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+	q := `DELETE FROM inventory_servers WHERE is_disposable = 1 AND container_id NOT IN (` + strings.Repeat("?,", len(ids)-1) + `?)`
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	res, err := conn.Exec(q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func ListInventory(userID string) ([]InventoryServer, error) {
 	conn, err := getDB()
 	if err != nil {
@@ -882,7 +915,7 @@ func CreateInventoryServer(userID, name, ip, description string) (*InventoryServ
 // CreateDisposableInventoryServer adds an inventory row backed by a disposable
 // Docker container. The container must already exist; containerID is what is
 // destroyed when the row is deleted.
-func CreateDisposableInventoryServer(userID, name, ip, description, containerID string) (*InventoryServer, error) {
+func CreateDisposableInventoryServer(userID, name, ip, description, containerID, desktop string) (*InventoryServer, error) {
 	conn, err := getDB()
 	if err != nil {
 		return nil, err
@@ -897,11 +930,12 @@ func CreateDisposableInventoryServer(userID, name, ip, description, containerID 
 		UpdatedAt:    now,
 		IsDisposable: true,
 		ContainerID:  strings.TrimSpace(containerID),
+		Desktop:      strings.TrimSpace(desktop),
 	}
 	if _, err := conn.Exec(`
-		INSERT INTO inventory_servers (id, user_id, name, ip, description, created_at, updated_at, is_disposable, container_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-	`, s.ID, userID, s.Name, s.IP, s.Description, s.CreatedAt, s.UpdatedAt, s.ContainerID); err != nil {
+		INSERT INTO inventory_servers (id, user_id, name, ip, description, created_at, updated_at, is_disposable, container_id, desktop)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+	`, s.ID, userID, s.Name, s.IP, s.Description, s.CreatedAt, s.UpdatedAt, s.ContainerID, s.Desktop); err != nil {
 		return nil, err
 	}
 	return s, nil

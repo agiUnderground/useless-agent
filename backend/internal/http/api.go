@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"useless-agent/internal/config"
 	"useless-agent/internal/db"
@@ -375,6 +377,17 @@ func InventoryHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		// Rows of disposable containers that are gone (a controller restart
+		// purges them) go too: their address now belongs to another container.
+		if disposables.Configured() {
+			lctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			if ids, err := disposables.List(lctx); err == nil {
+				if n, _ := db.DeleteMissingDisposableInventoryServers(ids); n > 0 {
+					log.Printf("inventory: removed %d disposable row(s) of containers that no longer exist", n)
+				}
+			}
+			cancel()
+		}
 		servers, err := db.ListInventory(user.ID)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -541,8 +554,9 @@ func DisposableCreateHandler(w http.ResponseWriter, r *http.Request) {
 		user.ID,
 		"disposable-"+name,
 		c.IP,
-		"Temporary container "+c.Name+". Destroyed together with this entry.",
+		"Temporary container "+c.Name+" ("+desktopName(body.Desktop)+"). Destroyed together with this entry.",
 		c.ID,
+		desktopKey(body.Desktop),
 	)
 	if err != nil {
 		// Do not leak a running container when the row cannot be stored.
@@ -551,6 +565,23 @@ func DisposableCreateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, srv)
+}
+
+// desktopKey is the desktop environment of a disposable as stored ("kde",
+// "xfce"): Plasma under any of its names, Xfce otherwise.
+func desktopKey(desktop string) string {
+	switch strings.ToLower(strings.TrimSpace(desktop)) {
+	case "kde", "plasma", "kde plasma":
+		return "kde"
+	}
+	return "xfce"
+}
+
+func desktopName(desktop string) string {
+	if desktopKey(desktop) == "kde" {
+		return "KDE Plasma"
+	}
+	return "Xfce"
 }
 
 // readSeedConfig returns the config.json a disposable container should start

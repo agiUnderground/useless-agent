@@ -448,6 +448,14 @@ const DisposableAwareRow: React.FC<RowProps> = ({ srv, onConnectServer, onEdit, 
             <span className="inventory-badge" title="Temporary Docker container">
               TEMP
             </span>
+            {srv.desktop && (
+              <span
+                className={`inventory-badge inventory-badge-desktop-${srv.desktop}`}
+                title={srv.desktop === 'kde' ? 'KDE Plasma desktop' : 'Xfce desktop'}
+              >
+                {srv.desktop === 'kde' ? 'KDE' : 'XFCE'}
+              </span>
+            )}
             <span className="inventory-card-ip">{srv.ip}</span>
           </div>
           <div className="inventory-card-desc">Container is being destroyed…</div>

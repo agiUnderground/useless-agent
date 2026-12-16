@@ -72,7 +72,7 @@ func TestClientCreateSendsConfig(t *testing.T) {
 	t.Setenv("CONTROLLER_URL", server.URL)
 	t.Setenv("CONTROLLER_TOKEN", "test-token")
 	c := FromEnv()
-	got, err := c.Create(context.Background(), "user-1", seed)
+	got, err := c.Create(context.Background(), "user-1", seed, "")
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestClientCreateSendsConfig(t *testing.T) {
 		t.Fatalf("config not sent as base64 of the original: %q %v", sentConfig, err)
 	}
 
-	if _, err := c.Create(context.Background(), "user-1", []byte(strings.Repeat("x", MaxConfigBytes+1))); err == nil {
+	if _, err := c.Create(context.Background(), "user-1", []byte(strings.Repeat("x", MaxConfigBytes+1)), ""); err == nil {
 		t.Fatal("oversized config must be refused before calling the controller")
 	}
 }
@@ -101,7 +101,7 @@ func TestClientSurfacesControllerError(t *testing.T) {
 	t.Setenv("CONTROLLER_URL", server.URL)
 	t.Setenv("CONTROLLER_TOKEN", "test-token")
 
-	_, err := FromEnv().Create(context.Background(), "u", nil)
+	_, err := FromEnv().Create(context.Background(), "u", nil, "")
 	var se *StatusError
 	if err == nil || !errors.As(err, &se) || se.Code != http.StatusConflict {
 		t.Fatalf("expected a 409 StatusError, got %v", err)

@@ -748,6 +748,7 @@ func main() {
 
 	mux.HandleFunc("GET /health", withAuth(handleHealth(d)))
 	mux.HandleFunc("POST /containers", withAuth(handleCreate(d)))
+	mux.HandleFunc("GET /containers", withAuth(handleList(d)))
 	mux.HandleFunc("DELETE /containers/{id}", withAuth(handleDelete(d)))
 
 	log.Printf("docker-controller listening on %s", listenAddr)
@@ -881,6 +882,27 @@ func handleCreate(d *dockerClient) apiHandler {
 			"ip":        ci.NetworkSettings.Networks[net.Name].IPAddress,
 			"createdAt": time.Now().UnixMilli(),
 		})
+		return nil
+	}
+}
+
+// handleList names the disposable containers that exist, so the backend can
+// drop the inventory rows of the ones a restart purged (their addresses are
+// reused by the next container: a stale row would show another desktop).
+func handleList(d *dockerClient) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var list []struct {
+			ID string `json:"Id"`
+		}
+		filters := `{"label":["` + labelManaged + `=true"]}`
+		if err := d.do("GET", "/containers/json?all=1&filters="+url.QueryEscape(filters), nil, &list); err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(list))
+		for _, c := range list {
+			ids = append(ids, c.ID)
+		}
+		writeOK(w, map[string]any{"ids": ids})
 		return nil
 	}
 }

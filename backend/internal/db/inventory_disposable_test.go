@@ -27,7 +27,7 @@ func TestDisposableInventory(t *testing.T) {
 		t.Fatalf("regular server must not be disposable: %+v", plain)
 	}
 
-	disp, err := CreateDisposableInventoryServer(user.ID, "disposable-abc", "172.18.0.5", "temp", "container-1")
+	disp, err := CreateDisposableInventoryServer(user.ID, "disposable-abc", "172.18.0.5", "temp", "container-1", "kde")
 	if err != nil {
 		t.Fatalf("CreateDisposableInventoryServer failed: %v", err)
 	}
