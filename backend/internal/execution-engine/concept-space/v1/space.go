@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type Config struct {
 	FrameRing         int     // observations kept for the UI and diff probers
 	EnvLearnRate      float64 // EMA rate of environment statistics (0..1)
 	EntropySpike      float64 // sentinel change fraction that triggers revalidation
+	SamplesDir        string  // labeled examples taught when the environment is first seen
 }
 
 // DefaultConfig returns the default tunables.
@@ -69,6 +71,12 @@ func Default() (*Space, error) {
 	}
 	path := filepath.Join(config.GetDataDir(), "concept-space.db")
 	s, err := Open(path, "")
+	if err == nil {
+		// Labeled examples (screenshots + labels.json) dropped here teach the
+		// engine what concepts look like in this environment; the directory
+		// lives in the persistent data directory.
+		s.config.SamplesDir = filepath.Join(config.GetDataDir(), "concept-space", "samples")
+	}
 	if err != nil {
 		defaultSpace.err = err
 		return nil, err
@@ -197,8 +205,21 @@ func (s *Space) SetEnv(env string) error {
 	s.learned = map[string]Learned{}
 	s.envStats = map[string]float64{}
 	s.prototypes = map[string][]Prototype{}
+	samples := s.config.SamplesDir
 	s.mu.Unlock()
-	return s.loadEnv()
+	if err := s.loadEnv(); err != nil {
+		return err
+	}
+	if samples != "" {
+		if _, err := os.Stat(samples); err == nil {
+			if n, err := s.ImportSamples(samples); err != nil {
+				logf("teaching samples in %s: %v", samples, err)
+			} else if n > 0 {
+				logf("learned %d pixel patterns from examples in %s", n, samples)
+			}
+		}
+	}
+	return nil
 }
 
 // Env returns the environment key.
@@ -578,3 +599,30 @@ func (s *Space) Flush() error {
 	}
 	return nil
 }
+
+// countPrototypes returns how many pixel patterns are known for a concept.
+func (s *Space) countPrototypes(conceptID string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.prototypes[conceptID])
+}
+
+// hasPrototypeProber reports whether a concept can be recognized by pixel patterns.
+func (s *Space) hasPrototypeProber(conceptID string) bool {
+	for _, cid := range s.graph.Lineage(conceptID) {
+		if c, ok := s.graph.Get(cid); ok {
+			for _, p := range c.Probers {
+				if p == "pixel.prototype" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// SamplesDir returns the directory of labeled examples.
+func (s *Space) SamplesDir() string { return s.config.SamplesDir }
+
+// CountPrototypes returns how many pixel patterns are known for a concept.
+func (s *Space) CountPrototypes(conceptID string) int { return s.countPrototypes(conceptID) }

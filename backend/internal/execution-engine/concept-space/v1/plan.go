@@ -25,6 +25,51 @@ type Plan struct {
 	Note      string         `json:"note,omitempty"`
 	Requires  string         `json:"requires,omitempty"` // concept that must exist on screen for this way
 	Scope     string         `json:"scope,omitempty"`    // kind of target this way is for ("" = any)
+	Target    string         `json:"target,omitempty"`   // the way acts on an instance of this concept that represents the target
+	Command   bool           `json:"command,omitempty"`  // the way needs a command text (knowledge about the environment)
+}
+
+// scopeMatches reports whether a way written for a scope applies to a
+// target: the target is that kind, or it has it as a part (a program has a
+// window, so what can be done to a window can be done to the program).
+func (s *Space) scopeMatches(target, scope string) bool {
+	return scope == "" || s.graph.IsA(target, scope) || s.graph.HasPartTo(target, scope)
+}
+
+// Representatives returns the identified instances of the target concept
+// that lie on an instance of the representative concept: the icons or
+// launchers known (by learned or taught pixel patterns) to be the target.
+func (s *Space) Representatives(ctx context.Context, obs *Observation, target, representative string) []struct {
+	Target         *Instance
+	Representative *Instance
+} {
+	var out []struct {
+		Target         *Instance
+		Representative *Instance
+	}
+	if obs == nil {
+		return out
+	}
+	ev := s.NewEvaluator(obs)
+	reps := ev.Evaluate(ctx, representative, 12)
+	for _, t := range ev.Evaluate(ctx, target, 12) {
+		if !t.Identified {
+			continue
+		}
+		for _, rp := range reps {
+			if !rp.Identified {
+				continue
+			}
+			if t.Rect.IoU(rp.Rect) >= 0.3 || t.Rect.ContainmentOf(rp.Rect) >= 0.5 || rp.Rect.ContainmentOf(t.Rect) >= 0.5 {
+				out = append(out, struct {
+					Target         *Instance
+					Representative *Instance
+				}{t, rp})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Plans lists the ways of reaching a goal on a target, most promising first:
@@ -41,7 +86,7 @@ func (s *Space) Plans(goal, target string) []Plan {
 			continue
 		}
 		scope := e.MetaString("scope")
-		if scope != "" && !s.graph.IsA(target, scope) {
+		if !s.scopeMatches(target, scope) {
 			continue
 		}
 		params := map[string]any{}
@@ -50,8 +95,10 @@ func (s *Space) Plans(goal, target string) []Plan {
 				params[k] = v
 			}
 		}
+		cmd, _ := params["command"].(bool)
+		delete(params, "command")
 		plans = append(plans, Plan{Goal: goal, Primitive: e.To, Params: params, P: round(s.EdgeProb(e), 3),
-			Note: e.MetaString("note"), Requires: e.MetaString("requires"), Scope: scope})
+			Note: e.MetaString("note"), Requires: e.MetaString("requires"), Scope: scope, Target: e.MetaString("target"), Command: cmd})
 	}
 	sort.SliceStable(plans, func(i, j int) bool {
 		if (plans[i].Scope != "") != (plans[j].Scope != "") {
@@ -64,7 +111,7 @@ func (s *Space) Plans(goal, target string) []Plan {
 
 // ExtentWithParts returns the rect an instance acts on: its own rect grown
 // by the parts confirmed on it that touch it (a window's header above its
-// body, found by the regions prober as a separate area).
+// body). Only the evidence recorded in the instance's own chain is used.
 func ExtentWithParts(inst *Instance) Rect {
 	r := inst.Rect
 	for _, item := range inst.Chain {
@@ -72,15 +119,58 @@ func ExtentWithParts(inst *Instance) Rect {
 			continue
 		}
 		for _, ev := range item.Evidence {
-			e := ev.Rect
-			touching := abs64(e.Y1-r.Y0) <= 4 || abs64(r.Y1-e.Y0) <= 4 || abs64(e.X1-r.X0) <= 4 || abs64(r.X1-e.X0) <= 4 || r.Overlaps(e)
-			if !touching {
-				continue
+			r = mergePart(r, ev.Rect)
+		}
+	}
+	return r
+}
+
+func mergePart(r, e Rect) Rect {
+	touching := abs64(e.Y1-r.Y0) <= 4 || abs64(r.Y1-e.Y0) <= 4 || abs64(e.X1-r.X0) <= 4 || abs64(r.X1-e.X0) <= 4 || r.Overlaps(e)
+	if !touching {
+		return r
+	}
+	// Only parts of comparable width/height are merged (not a whole panel
+	// behind a small button).
+	if e.W() >= r.W()*50/100 && e.H() <= r.H()+80 || e.H() >= r.H()*50/100 && e.W() <= r.W()+80 {
+		return Rect{X0: min(r.X0, e.X0), Y0: min(r.Y0, e.Y0), X1: max(r.X1, e.X1), Y1: max(r.Y1, e.Y1)}
+	}
+	return r
+}
+
+// ExtentOn computes the acting extent of an instance on an observation,
+// including the parts of the concept (and of its own parts, two levels
+// down) that were identified there and touch it: a program's window, and
+// that window's header above it.
+func (s *Space) ExtentOn(ctx context.Context, obs *Observation, inst *Instance) Rect {
+	r := ExtentWithParts(inst)
+	if obs == nil {
+		return r
+	}
+	concepts := map[string]bool{}
+	var parts []string
+	var collect func(id string, depth int)
+	collect = func(id string, depth int) {
+		if depth > 2 {
+			return
+		}
+		for _, cid := range s.graph.Lineage(id) {
+			for _, e := range s.graph.Out(cid, RelHasPart) {
+				if e.P < 0.5 || concepts[e.To] {
+					continue
+				}
+				concepts[e.To] = true
+				parts = append(parts, e.To)
+				collect(e.To, depth+1)
 			}
-			// Only parts of comparable width/height are merged (not a whole
-			// panel behind a small button).
-			if e.W() >= r.W()*50/100 && e.H() <= r.H()+80 || e.H() >= r.H()*50/100 && e.W() <= r.W()+80 {
-				r = Rect{X0: min(r.X0, e.X0), Y0: min(r.Y0, e.Y0), X1: max(r.X1, e.X1), Y1: max(r.Y1, e.Y1)}
+		}
+	}
+	collect(inst.ConceptID, 0)
+	for _, part := range parts {
+		_ = s.ensureEvidence(ctx, obs, part, 0)
+		for _, c := range s.NewEvaluator(obs).Evaluate(ctx, part, 12) {
+			if c.Identified {
+				r = mergePart(r, c.Rect)
 			}
 		}
 	}
@@ -88,17 +178,25 @@ func ExtentWithParts(inst *Instance) Rect {
 }
 
 // findInside returns the identified instance of a concept that lies inside a
-// region on an observation (e.g. the close button inside a window).
+// region on an observation (e.g. the close button inside a window), or that
+// mostly coincides with it.
 func (s *Space) findInside(ctx context.Context, obs *Observation, conceptID string, within Rect) *Instance {
 	if obs == nil {
 		return nil
 	}
-	for _, inst := range s.NewEvaluator(obs).Evaluate(ctx, conceptID, 8) {
-		if inst.Identified && within.Pad(3).ContainsRect(inst.Rect) {
+	var best *Instance
+	for _, inst := range s.NewEvaluator(obs).Evaluate(ctx, conceptID, 12) {
+		if !inst.Identified {
+			continue
+		}
+		if within.Pad(3).ContainsRect(inst.Rect) {
 			return inst
 		}
+		if within.IoU(inst.Rect) >= 0.5 && (best == nil || within.IoU(inst.Rect) > within.IoU(best.Rect)) {
+			best = inst
+		}
 	}
-	return nil
+	return best
 }
 
 // outsidePoint returns a screen point next to a rectangle (to click outside it).

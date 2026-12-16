@@ -195,6 +195,7 @@ type Runner struct {
 	lastEmit   time.Time
 	failed     []Rect       // instances that already failed (skipped by later attempts)
 	recogRef   *Observation // frame the recognition of the current attempt used
+	rep        *Instance    // representative instance (icon/launcher) the current way acts on
 	bestChain  []*ChainItem
 	bestPost   float64
 	bestReason string
@@ -258,26 +259,29 @@ func (r *Runner) Run(ctx context.Context) error {
 		map[string]interface{}{"action": "resolve", "actionSequenceId": 1, "inputString": fmt.Sprintf("%s / %s", res.ConceptID, res.ActionID)})
 	r.event("resolve", res.ConceptID, "", fmt.Sprintf("%s (%s, p=%.2f)", goal, res.By, res.Confidence))
 
-	plans := r.s.Plans(res.ActionID, res.ConceptID)
+	actOn := res.ActOn
+	if actOn == "" {
+		actOn = res.ConceptID
+	}
+	res.ActOn = actOn
+	plans := r.s.Plans(res.ActionID, actOn)
 	ep.Plans = plans
 	if len(plans) == 0 {
 		return r.fail(ctx, fmt.Sprintf("the concept space knows no way to %s", goal))
 	}
 	for i, p := range plans {
-		note := fmt.Sprintf("%s → %s (p=%.2f)", p.Goal, p.Primitive, p.P)
-		if p.Scope != "" {
-			note += " for " + p.Scope
-		}
-		if p.Note != "" {
-			note += ": " + p.Note
-		}
-		r.event("plan", res.ConceptID, "", fmt.Sprintf("way %d/%d: %s", i+1, len(plans), note))
+		r.event("plan", res.ConceptID, "", fmt.Sprintf("way %d/%d: %s", i+1, len(plans), r.describePlan(p)))
 	}
 
 	r.setPhase(PhaseObserve)
+	// A first full observation: what exists on screen decides which ways can
+	// be used (a way needing a terminal needs a terminal on screen).
+	if obs := r.observe(ctx, true); obs == nil && ctx.Err() != nil {
+		return r.cancel(ctx)
+	}
 	attempt := 0
 	var notes []string
-	for pi, plan := range r.usablePlans(plans, res) {
+	for pi, plan := range r.usablePlans(plans, res, actOn) {
 		if ctx.Err() != nil {
 			return r.cancel(ctx)
 		}
@@ -285,64 +289,239 @@ func (r *Runner) Run(ctx context.Context) error {
 			if attempt >= r.deps.MaxAttempts {
 				break
 			}
+			var inst, rep *Instance
 			attempt++
 			r.subtask(2, fmt.Sprintf("Observe screen and recognize %s (way %d/%d, try %d)", res.ConceptName, pi+1, len(plans), attempt), true, nil)
-			inst := r.recognize(ctx, res.ConceptID)
-			if inst == nil {
+			inst = r.recognize(ctx, actOn)
+			if inst != nil && plan.Target != "" {
+				// A way that acts on a part of the target (its close button)
+				// needs the instance that has that part: a program's window,
+				// not the icon that stands for it.
+				if withPart := r.instanceWithPart(ctx, actOn, plan); withPart != nil {
+					inst = withPart
+				}
+			}
+			if inst != nil && (plan.Primitive == "act.key" || plan.Primitive == "act.type") && !r.s.graph.IsA(actOn, "desktop.window") && r.s.graph.HasPartTo(actOn, "desktop.window") {
+				// Keys go to whatever has focus: a program that is not itself
+				// a window can only receive them through its window, so a
+				// keyboard way needs that window on screen.
+				windowPlan := plan
+				windowPlan.Target, windowPlan.Scope = "", "desktop.window"
+				if withPart := r.instanceWithPart(ctx, actOn, windowPlan); withPart == nil {
+					r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s skipped: the %s has no window on screen to receive keys", r.describePlan(plan), res.ConceptName))
+					notes = append(notes, fmt.Sprintf("no window of the %s on screen for %s", res.ConceptName, plan.Primitive[4:]))
+					break
+				} else {
+					inst = withPart
+				}
+			}
+			if inst != nil && plan.Scope != "" && !r.s.graph.IsA(actOn, plan.Scope) && r.s.graph.HasPartTo(actOn, plan.Scope) {
+				// The way is written for a part of the target (a program's
+				// window) and reached through composition: it can only be
+				// done while that part exists. Acting on the icon instead
+				// would send a window's keystroke to whatever has focus.
+				if withPart := r.instanceWithPart(ctx, actOn, plan); withPart == nil {
+					if c, ok := r.s.graph.Get(plan.Scope); ok {
+						notes = append(notes, fmt.Sprintf("no %s of the %s on screen, so it cannot be %sd that way", c.Name, res.ConceptName, plan.Goal[4:]))
+					}
+					r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s skipped: the %s has no %s on screen", r.describePlan(plan), res.ConceptName, shortName(plan.Scope)))
+					break
+				} else {
+					inst = withPart
+				}
+			}
+			if inst == nil && plan.Target != "" {
+				// The target is not on screen: the way acts on something that
+				// represents it (an icon or a launcher known to be the target).
+				inst, rep = r.recognizeRepresentative(ctx, res, plan)
+				if inst == nil {
+					notes = append(notes, r.unknownRepresentative(ctx, res, plan)...)
+					break
+				}
+			} else if inst == nil {
 				r.subtask(2, fmt.Sprintf("No instance of %s identified", res.ConceptName), false, nil)
-				notes = append(notes, fmt.Sprintf("no instance of %q on screen (%s)", res.ConceptName, r.bestReason))
+				if len(notes) == 0 {
+					notes = append(notes, fmt.Sprintf("no instance of %q on screen (%s)", res.ConceptName, r.bestReason))
+				}
 				break
 			}
+			r.rep = rep
 			ok, att := r.actAndVerify(ctx, res, plan, inst, attempt)
+			r.rep = nil
 			ep.Attempts = append(ep.Attempts, att)
 
 			r.setPhase(PhaseLearn)
 			r.subtask(5, "Learn from the outcome", true, nil)
 			r.learn(inst, att)
-			if r.recogRef != nil {
-				r.s.ObserveEnv(r.recogRef)
-			}
 			if err := r.s.Flush(); err != nil {
 				logf("flush failed: %v", err)
 			}
 			r.subtask(5, fmt.Sprintf("Learned from %s outcome", att.Outcome), false, nil)
 			if ok {
-				if f := r.s.LatestFrame(); f != nil && r.recogRef != nil {
-					px := &Pixels{obs: r.recogRef, prober: "pixel.prototype"}
-					if cr, ok := rectFromDetails(inst.Anchor.Details); ok {
-						if err := r.s.CapturePrototype(res.ConceptID, px, cr); err != nil {
-							logf("prototype capture: %v", err)
-						} else {
-							r.event("learn", res.ConceptID, "pixel.prototype", "pixel pattern captured as a prototype")
-						}
-					}
-				}
-				how := plan.Primitive
-				if plan.Note != "" {
-					how += " (" + plan.Note + ")"
-				}
-				return r.finish(executionengine.StatusCompleted, fmt.Sprintf("%s: %s by %s, %s confirmed after %s", ep.Request, goal, how, r.expectedName(), r.actualDur()))
+				r.learnPatterns(res, plan, inst, rep, ep.Expectations)
+				return r.finish(executionengine.StatusCompleted, fmt.Sprintf("%s: %s, %s confirmed after %s", ep.Request, r.describePlan(plan), r.expectedName(), r.actualDur()))
 			}
 			if ctx.Err() != nil {
 				return r.cancel(ctx)
 			}
-			r.failed = append(r.failed, inst.Rect)
 			if att.Note != "" {
 				notes = append(notes, att.Note)
 			}
 			logf("way %d attempt %d on %s failed: %s", pi+1, attempt, res.ConceptName, att.Note)
+			if att.Outcome == "error" {
+				break // nothing was done: the way itself is not usable, the instance is not at fault
+			}
+			r.failed = append(r.failed, inst.Rect)
 		}
 	}
-	return r.fail(ctx, fmt.Sprintf("%s did not succeed: %s", goal, strings.Join(notes, "; ")))
+	if len(notes) == 0 {
+		notes = append(notes, "no usable way")
+	}
+	return r.fail(ctx, fmt.Sprintf("%s did not succeed: %s", goal, strings.Join(uniqStrings(notes), "; ")))
+}
+
+// describePlan is the text form of a way: the goal, the primitive action
+// that performs it and what it acts on, named as the graph names them.
+func (r *Runner) describePlan(p Plan) string {
+	name := func(id string) string {
+		if c, ok := r.s.graph.Get(id); ok && c.Name != "" {
+			return c.Name
+		}
+		return shortName(id)
+	}
+	if p.Goal == p.Primitive {
+		return name(p.Primitive)
+	}
+	text := fmt.Sprintf("%s by %s", name(p.Goal), name(p.Primitive))
+	if p.Target != "" {
+		text += " on " + name(p.Target)
+	}
+	if key, _ := p.Params["key"].(string); key != "" {
+		text += " (key " + key + ")"
+	}
+	if p.Params["where"] == "outside" {
+		text += " (outside)"
+	}
+	return text
+}
+
+// shortName strips a concept namespace: act.close → close.
+func shortName(id string) string {
+	if i := strings.LastIndex(id, "."); i >= 0 && i < len(id)-1 {
+		return id[i+1:]
+	}
+	return id
+}
+
+func uniqStrings(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// recognizeRepresentative finds the target concept on something that
+// represents it (an icon or a launcher known to be the target).
+func (r *Runner) recognizeRepresentative(ctx context.Context, res *Resolution, plan Plan) (*Instance, *Instance) {
+	for i := 0; i < r.deps.RecognizeAttempts; i++ {
+		obs := r.observe(ctx, true)
+		if obs == nil {
+			return nil, nil
+		}
+		for _, pair := range r.s.Representatives(ctx, obs, res.ConceptID, plan.Target) {
+			if r.wasFailed(pair.Target.Rect) {
+				continue
+			}
+			r.recogRef = obs
+			r.ep.Instances = []*Instance{pair.Target}
+			r.ep.Chain = pair.Target.Chain
+			r.subtask(2, fmt.Sprintf("%s found on a %s at %s (way: %s)", res.ConceptName, pair.Representative.ConceptName, fmtRect(pair.Representative.Rect), r.describePlan(plan)), true, nil)
+			return pair.Target, pair.Representative
+		}
+		if i < r.deps.RecognizeAttempts-1 {
+			select {
+			case <-ctx.Done():
+				return nil, nil
+			case <-time.After(r.deps.RetryDelay):
+			}
+		}
+	}
+	return nil, nil
+}
+
+// unknownRepresentative explains, without guessing, why a representative
+// way could not be used: which representatives were seen and that none is
+// known to be the target.
+func (r *Runner) unknownRepresentative(ctx context.Context, res *Resolution, plan Plan) []string {
+	repName := plan.Target
+	if c, ok := r.s.graph.Get(plan.Target); ok {
+		repName = c.Name
+	}
+	if !r.hasPrototypeProber(res.ConceptID) {
+		return []string{fmt.Sprintf("no %s on screen to act on", res.ConceptName)}
+	}
+	seen := 0
+	for _, inst := range r.ep.OnScreen {
+		if inst.Identified && (inst.ConceptID == plan.Target || r.s.graph.IsA(inst.ConceptID, plan.Target)) {
+			seen++
+		}
+	}
+	if seen == 0 {
+		return []string{fmt.Sprintf("no %s on screen to act on", repName)}
+	}
+	known := r.s.countPrototypes(res.ConceptID)
+	return []string{fmt.Sprintf("%d %s(s) on screen, %d known to be the %s (teach its pixel pattern, or open it once yourself)", seen, repName, known, res.ConceptName)}
+}
+
+func (r *Runner) hasPrototypeProber(conceptID string) bool { return r.s.hasPrototypeProber(conceptID) }
+
+// learnPatterns stores what a success taught: the pixel pattern of the
+// representative that stood for the target and of the result it produced.
+func (r *Runner) learnPatterns(res *Resolution, plan Plan, inst, rep *Instance, exps []*ExpectationState) {
+	if !r.s.hasPrototypeProber(res.ConceptID) || r.recogRef == nil {
+		return
+	}
+	px := &Pixels{obs: r.recogRef, prober: "pixel.prototype"}
+	if rep != nil {
+		if cr, ok := rectFromDetails(rep.Anchor.Details); ok && cr.Area() > 0 {
+			if added, err := r.s.CapturePrototype(res.ConceptID, px, cr); err == nil && added {
+				r.event("learn", res.ConceptID, "pixel.prototype", fmt.Sprintf("pattern of the %s captured for %s", rep.ConceptName, res.ConceptName))
+			}
+		}
+	} else if cr, ok := rectFromDetails(inst.Anchor.Details); ok && cr.Area() > 0 {
+		_, _ = r.s.CapturePrototype(res.ConceptID, px, cr)
+	}
+	// The result (the program's window) is how the target is found later.
+	if f := r.s.LatestFrame(); f != nil {
+		pxf := &Pixels{obs: f, prober: "pixel.prototype"}
+		for _, e := range exps {
+			if e.Status == "met" && !e.Gone && e.Rect.Area() >= 8000 {
+				if added, err := r.s.CapturePrototype(res.ConceptID, pxf, e.Rect); err == nil && added {
+					r.event("learn", res.ConceptID, "pixel.prototype", fmt.Sprintf("pattern of the resulting %s captured for %s", e.ConceptName, res.ConceptName))
+				}
+			}
+		}
+	}
 }
 
 // usablePlans filters the ways that can be tried now: a way that needs a
-// concept on screen is dropped (with an event) while that concept is absent.
-func (r *Runner) usablePlans(all []Plan, res *Resolution) []Plan {
+// concept on screen is dropped (with an event) while that concept is absent,
+// and so is a way that needs knowledge the engine does not have (a command).
+func (r *Runner) usablePlans(all []Plan, res *Resolution, actOn string) []Plan {
 	var out []Plan
 	for _, p := range all {
-		if p.Requires != "" && !r.onScreen(p.Requires) && p.Requires != res.ConceptID {
-			r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s → %s skipped: needs %s on screen", p.Goal, p.Primitive, p.Requires))
+		if p.Command && res.Params["command"] == nil {
+			r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s skipped: the command for %s is not known", r.describePlan(p), res.ConceptName))
+			continue
+		}
+		if p.Requires != "" && !r.onScreen(p.Requires) && p.Requires != res.ConceptID && p.Requires != actOn {
+			r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s skipped: needs %s on screen", r.describePlan(p), p.Requires))
 			continue
 		}
 		out = append(out, p)
@@ -487,6 +666,8 @@ func (r *Runner) evaluateSalient(obs *Observation) {
 	if len(onScreen) > 16 {
 		onScreen = onScreen[:16]
 	}
+	// Environment statistics come from frames whose probers actually ran.
+	r.s.ObserveEnv(obs)
 	// Instances seen before keep their identity and history.
 	for _, inst := range onScreen {
 		inst.FirstSeen = obs.At
@@ -535,6 +716,11 @@ func (r *Runner) evaluateTarget(obs *Observation, conceptID string) {
 
 // recognize observes until an instance of the concept is identified.
 func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
+	if conceptID == "desktop" {
+		if inst := r.backgroundInstance(conceptID); inst != nil {
+			return inst
+		}
+	}
 	if conceptID == "display" {
 		// The whole display is the target of object-less requests; nothing to recognize.
 		screen := obsRectSize(r)
@@ -569,6 +755,63 @@ func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
 	return nil
 }
 
+// backgroundInstance is a spot of desktop background not covered by any
+// identified concept: where "right click the desktop" happens.
+func (r *Runner) backgroundInstance(conceptID string) *Instance {
+	screen := obsRectSize(r)
+	covered := func(x, y int) bool {
+		for _, inst := range r.ep.OnScreen {
+			if inst.ConceptID == "desktop.cursor" || inst.ConceptID == conceptID {
+				continue
+			}
+			if inst.Rect.Pad(24).ContainsPoint(x, y) {
+				return true
+			}
+		}
+		return false
+	}
+	cx, cy := screen.Center()
+	c, _ := r.s.graph.Get(conceptID)
+	name := conceptID
+	if c != nil {
+		name = c.Name
+	}
+	for _, p := range [][2]int{{cx, cy}, {screen.X0 + screen.W()/5, cy}, {screen.X1 - screen.W()/5, cy}, {cx, screen.Y0 + screen.H()/4}, {cx, screen.Y1 - screen.H()/4}, {screen.X0 + screen.W()/3, screen.Y0 + screen.H()/3}, {screen.X1 - screen.W()/3, screen.Y1 - screen.H()/3}} {
+		if !covered(p[0], p[1]) {
+			inst := &Instance{ID: "desktop", ConceptID: conceptID, ConceptName: name, Rect: Rect{X0: p[0] - 20, Y0: p[1] - 20, X1: p[0] + 20, Y1: p[1] + 20}, Prior: 1, Posterior: 1, Identified: true, EvaluatedAt: time.Now()}
+			r.ep.Instances = []*Instance{inst}
+			return inst
+		}
+	}
+	return nil
+}
+
+// instanceWithPart returns, among the identified instances of a concept on
+// the recognition frame, one that contains an instance of the part the way
+// acts on (nil when none does).
+func (r *Runner) instanceWithPart(ctx context.Context, conceptID string, plan Plan) *Instance {
+	part := plan.Target
+	if part == "" {
+		part = plan.Scope
+	}
+	if r.recogRef == nil || part == "" {
+		return nil
+	}
+	var best *Instance
+	cands := r.s.NewEvaluator(r.recogRef).Evaluate(ctx, conceptID, 12)
+	for _, inst := range cands {
+		if !inst.Identified || r.wasFailed(inst.Rect) {
+			continue
+		}
+		if r.s.findInside(ctx, r.recogRef, part, r.s.ExtentOn(ctx, r.recogRef, inst)) != nil {
+			if best == nil || inst.Rect.Area() > best.Rect.Area() {
+				best = inst
+			}
+		}
+	}
+	return best
+}
+
 func (r *Runner) wasFailed(rect Rect) bool {
 	for _, f := range r.failed {
 		if f.IoU(rect) >= 0.5 {
@@ -585,9 +828,13 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	att := Attempt{Index: attempt, InstanceID: inst.ID, Rect: inst.Rect, Posterior: round(inst.Posterior, 3), ActionID: plan.Primitive, At: time.Now(), Chain: inst.Chain}
 	cx, cy := inst.Rect.Center()
 	sub := (*Instance)(nil)
-	if tgt, _ := plan.Params["target"].(string); tgt != "" && tgt != res.ConceptID {
+	if r.rep != nil && plan.Target != "" {
+		// The way acts on the representative (icon/launcher) of the target.
+		sub = r.rep
+		cx, cy = sub.Rect.Center()
+	} else if tgt := plan.Target; tgt != "" && tgt != res.ConceptID {
 		// The way acts on a part of the target (e.g. the close button of a window).
-		sub = r.s.findInside(ctx, r.recogRef, tgt, ExtentWithParts(inst))
+		sub = r.s.findInside(ctx, r.recogRef, tgt, r.s.ExtentOn(ctx, r.recogRef, inst))
 		if sub == nil {
 			att.Outcome = "error"
 			if c, ok := r.s.graph.Get(tgt); ok {
@@ -646,10 +893,17 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		payload = map[string]interface{}{"action": "printString", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}, "inputString": text}
 	case "act.key":
 		key, _ := params["key"].(string)
+		var mods []string
+		if k, m, ok := normalizeKey(key); ok && len(m) > 0 {
+			// A way may name a combination ("ctrl+q", "alt+f4").
+			key, mods = k, m
+		}
 		if key == "" {
 			key, _ = res.Params["key"].(string)
 		}
-		mods, _ := params["mods"].([]string)
+		if m, ok := params["mods"].([]string); ok && len(mods) == 0 {
+			mods = m
+		}
 		if m, ok := res.Params["mods"].([]string); ok && len(mods) == 0 {
 			mods = m
 		}
@@ -680,6 +934,9 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	}
 	actDur := time.Since(actStart)
 	r.subtask(3, fmt.Sprintf("%s done in %s", plan.Primitive, actDur.Round(time.Millisecond)), false, nil)
+	// The expectation clock starts when the action is done: moving the mouse
+	// to the target can itself take a while.
+	actStart = time.Now()
 
 	exps := r.expectations(res, plan, inst)
 	r.ep.Expectations = exps
@@ -738,7 +995,18 @@ func intParam(params map[string]any, key string) int {
 func (r *Runner) expectations(res *Resolution, plan Plan, inst *Instance) []*ExpectationState {
 	var out []*ExpectationState
 	seen := map[string]bool{}
-	for _, cid := range r.s.graph.Lineage(res.ConceptID) {
+	lineage := r.s.graph.Lineage(res.ConceptID)
+	for _, cid := range r.s.graph.Lineage(res.ActOn) {
+		if cid != res.ConceptID && !r.s.graph.IsA(res.ConceptID, cid) {
+			lineage = append(lineage, cid)
+		}
+	}
+	// Acting on a target through one of its parts (a program through its
+	// window) also brings the expectations of that part.
+	if plan.Scope != "" && r.s.graph.HasPartTo(res.ActOn, plan.Scope) {
+		lineage = append(lineage, plan.Scope)
+	}
+	for _, cid := range lineage {
 		for _, e := range r.s.graph.Out(cid, RelExpect) {
 			after := false
 			for _, a := range e.MetaStrings("after") {
@@ -883,7 +1151,8 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 				}
 				continue
 			}
-			for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
+			candidates := ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors)
+			for _, cand := range candidates {
 				if !cand.Identified {
 					continue
 				}
@@ -894,11 +1163,15 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 				e.ActualMs = time.Since(actStart).Milliseconds()
 				e.Posterior = round(cand.Posterior, 3)
 				e.Rect = cand.Rect
-				for _, item := range cand.Chain {
-					for _, evd := range item.Evidence {
-						if tv, ok := evd.Details["test"].(TestView); ok {
-							tvCopy := tv
-							e.Test = &tvCopy
+				// How much probing confirmed it (the sequential test of
+				// whichever prober saw it, on any candidate).
+				for _, other := range candidates {
+					for _, item := range other.Chain {
+						for _, evd := range item.Evidence {
+							if tv, ok := evd.Details["test"].(TestView); ok {
+								tvCopy := tv
+								e.Test = &tvCopy
+							}
 						}
 					}
 				}
@@ -1373,3 +1646,6 @@ func (s *Space) ConceptDetail(conceptID string) *ConceptDetail {
 	}
 	return d
 }
+
+// fmtRect is the compact text form of a rect.
+func fmtRect(r Rect) string { return fmt.Sprintf("(%d,%d) %dx%d", r.X0, r.Y0, r.W(), r.H()) }

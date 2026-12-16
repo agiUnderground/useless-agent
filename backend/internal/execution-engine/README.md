@@ -105,3 +105,27 @@ desktop.menu, key: esc}`), tried most-probable first and verified against
 `expect` edges within their time windows (`gone: true` means the concept must
 have disappeared). Add a concept, its relations and a way to recognize it,
 and the engine can act on it; nothing else is needed.
+
+### Reaching what is not on screen
+
+A concept that is absent is reached through an instance of a concept that
+represents it (`icon —represents→ program`, `launcher —represents→ program`)
+with the ways the graph offers (`act.open —means→ act.click {scope: program,
+target: desktop.launcher}`). Which icon *is* a given program is knowledge
+about the environment: the engine learns it from examples (teaching) or from
+its own confirmed experience, and refuses to guess. Teaching is storing the
+pixel pattern of a labeled rectangle as a concept's prototype:
+
+* in the UI: drag a box around a concept on the observation;
+* `data/concept-space/samples/` (PNG files plus `labels.json`, the scoring
+  format) — imported when the environment is first seen, or on demand;
+* `go run ./cmd/concept-space-teach -samples <dir>` (`-capture <png>` saves
+  the current screen to label).
+
+Ways written for a concept apply to anything that has it as a major part
+(`program —has-part→ window`), but only while that part exists: a way that
+acts through a window is refused when the program has no window, instead of
+sending a window's keystroke to whatever has focus. A request may also name
+what an action should produce rather than what it is done to ("right click
+context menu"), resolved through `expect` edges to the concept it is
+expected from.

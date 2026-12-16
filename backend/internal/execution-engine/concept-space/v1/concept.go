@@ -36,6 +36,7 @@ const (
 	RelHasState      = "has-state"      // From can be in the state To
 	RelHasCoordinate = "has-coordinate" // From is positioned at To
 	RelUses          = "uses"           // performing From involves To (a device part)
+	RelShows         = "shows"          // From displays or contains To (a file manager shows files)
 )
 
 // identificationRelations are the edges evaluated as a concept's requirement
@@ -504,6 +505,35 @@ func (g *Graph) IsAProbability(from, to string, p func(*Edge) float64) float64 {
 		}
 	}
 	return best
+}
+
+// HasPartTo reports whether a concept (or its kind) has the given concept as
+// a major part (an "area": a window, a menu, a text area…) with probability
+// >= 0.5: a program has a window, so what can be done to a window can be
+// done to the program through its window. Small parts (an icon on a button,
+// a title in a header) do not transfer ways.
+func (g *Graph) HasPartTo(id, part string) bool {
+	if c, ok := g.Get(part); !ok || c.Attributes["area"] != true {
+		return false
+	}
+	for _, cid := range g.Lineage(id) {
+		for _, e := range g.Out(cid, RelHasPart) {
+			if e.To == part && e.P >= 0.5 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsObject reports whether a concept is something a request can be about
+// (as opposed to an action, a relation, a state or a time span).
+func (c *Concept) IsObject() bool {
+	switch c.Kind {
+	case KindAction, KindRelation, KindTime, KindEnv, KindColor:
+		return false
+	}
+	return !c.Hidden
 }
 
 // ProberConcepts lists the concept ids that declare the given prober.

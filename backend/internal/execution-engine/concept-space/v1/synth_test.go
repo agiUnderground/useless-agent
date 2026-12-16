@@ -141,3 +141,5 @@ func (s *synthScreen) withDesktopIcon(r Rect) *synthScreen {
 	}
 	return s
 }
+
+var red = color.RGBA{0xe0, 0x20, 0x20, 255}

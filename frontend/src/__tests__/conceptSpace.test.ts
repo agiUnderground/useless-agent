@@ -177,6 +177,7 @@ describe('concept space helpers', () => {
     expect(describePlan({ goal: 'act.close', primitive: 'act.key', params: { key: 'esc' }, p: 0.9, scope: 'desktop.menu' })).toBe('close by key (key esc, for menu) · p 0.90');
     expect(describePlan({ goal: 'act.close', primitive: 'act.click', params: { target: 'desktop.window-button.close' }, p: 0.8 })).toBe('close by click (on close) · p 0.80');
     expect(describePlan({ goal: 'act.click', primitive: 'act.click', p: 1 })).toBe('click · p 1.00');
+    expect(describePlan({ goal: 'act.open', primitive: 'act.double-click', target: 'desktop.icon', p: 0.55, scope: 'program' })).toBe('open by double-click (on icon, for program) · p 0.55');
   });
 
   it('formats durations, windows and concept ids', () => {

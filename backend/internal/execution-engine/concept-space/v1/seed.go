@@ -29,6 +29,14 @@ func salient() conceptOpt               { return func(c *Concept) { c.Salient = 
 func taskable() conceptOpt              { return func(c *Concept) { c.Taskable = true } }
 func assumed(p float64) conceptOpt      { return func(c *Concept) { c.Assumed = p } }
 func hidden() conceptOpt                { return func(c *Concept) { c.Hidden = true } }
+func attr(k string, v any) conceptOpt {
+	return func(c *Concept) {
+		if c.Attributes == nil {
+			c.Attributes = map[string]any{}
+		}
+		c.Attributes[k] = v
+	}
+}
 
 // SeedGraph builds the initial concept space: the fundamental concepts and
 // the desktop concepts derived from them, all defined purely by relations
@@ -157,16 +165,16 @@ func SeedGraph() *Graph {
 	add("xfce", "Xfce", "a desktop environment", KindDesktop, prior(0.5), fpr(0.2))
 	add("desktop", "desktop", "the background of the screen", KindDesktop, prior(0.9), fpr(0.4))
 	add("desktop.cursor", "cursor", "the pointer moved by the mouse", KindDesktop, prior(0.95), fpr(0.2), probes("x.cursor"), aliases("cursor", "mouse pointer", "pointer"), salient(), taskable())
-	add(CPanel, "panel", "a long strip at a screen edge that holds buttons", KindDesktop, prior(0.8), fpr(0.15), probes("pixel.panel", "pixel.regions"), salient())
+	add(CPanel, "panel", "a long strip at a screen edge that holds buttons", KindDesktop, prior(0.8), fpr(0.15), probes("pixel.panel", "pixel.regions"), attr("area", true), salient())
 	add("desktop.dock", "dock", "a short panel, usually at the bottom", KindDesktop, prior(0.5), fpr(0.2), aliases("dock"), taskable())
 	add("desktop.button", "button", "a rectangle that reacts to a click", KindDesktop, prior(0.5), fpr(0.3), aliases("button"), taskable())
 	add(CPanelButton, "panel button", "a button inside a panel", KindDesktop, prior(0.6), fpr(0.25), probes("pixel.panel-items"), aliases("panel button"), salient(), taskable())
 	add(CLabel, "text", "a run of glyph-like pixel clusters: text (which word is a learned pixel pattern)", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.text"), salient())
 	add(CIcon, "icon", "a small picture that stands for something: a program, a file, a folder", KindDesktop, prior(0.6), fpr(0.15), probes("pixel.icon", "pixel.desktop-icon"), aliases("icon", "desktop icon"), salient(), taskable())
-	add(CMenu, "menu", "a list of choices that pops up on the screen", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu", "pixel.popup"), aliases("menu"), salient(), taskable())
-	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions"), aliases("window"), salient(), taskable())
+	add(CMenu, "menu", "a list of choices that pops up on the screen", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu", "pixel.popup"), aliases("menu"), attr("area", true), salient(), taskable())
+	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions", "pixel.frame"), aliases("window"), attr("area", true), salient(), taskable())
 	add("desktop.window-header", "header", "the strip at the top of a window with its title and buttons", KindDesktop, prior(0.8), fpr(0.3), probes("pixel.header"), salient())
-	add("desktop.window-button", "window button", "a button in a window header", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.header-buttons"), salient())
+	add("desktop.window-button", "window button", "a button of a window: in its header, or in the body of a dialog", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.header-buttons", "pixel.buttons"), salient())
 	add("desktop.window-button.close", "close button", "closes the window", KindDesktop, prior(0.8), fpr(0.1))
 	add("desktop.window-button.maximize", "maximize button", "makes the window fill the screen", KindDesktop, prior(0.7), fpr(0.1))
 	add("desktop.window-button.minimize", "minimize button", "hides the window", KindDesktop, prior(0.7), fpr(0.1))
@@ -233,7 +241,8 @@ func SeedGraph() *Graph {
 	e(CWindow, "image", RelRequires, 0.9, map[string]any{"note": "pixels organized in a pattern"})
 	e(CWindow, "geo.rectangle", RelHasShape, 0.9, map[string]any{"attr": "shape", "value": "rectangle"})
 	e(CWindow, "geo.square", RelHasShape, 0.07, map[string]any{"attr": "shape", "value": "square"})
-	e(CWindow, "desktop.window-header", RelHasPart, 0.9, nil)
+	// Many windows and dialogs have no header of their own.
+	e(CWindow, "desktop.window-header", RelHasPart, 0.6, nil)
 	e("desktop.window-header", "not-physical", RelIsA, 1.0, nil)
 	e("desktop.window-header", "geo.rectangle", RelRequires, 0.9, nil)
 	e("desktop.window-header", "rel.top", RelLocated, 0.95, map[string]any{"of": CWindow})
@@ -284,14 +293,6 @@ func seedDesktopWorld(g *Graph) {
 			o(c)
 		}
 		g.AddConcept(c)
-	}
-	attr := func(k string, v any) conceptOpt {
-		return func(c *Concept) {
-			if c.Attributes == nil {
-				c.Attributes = map[string]any{}
-			}
-			c.Attributes[k] = v
-		}
 	}
 	e := g.AddEdge
 
@@ -396,6 +397,9 @@ func seedDesktopWorld(g *Graph) {
 	e("program", "state.stopped", RelHasState, 0.5, nil)
 	e("program", "process", RelHasPart, 0.5, map[string]any{"note": "only while it is running"})
 	e("program", "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.open"}, "minMs": 300, "maxMs": 8000})
+	// A program has a window only while it is running; an icon that stands
+	// for it must not be penalized for the window being absent.
+	e("program", "desktop.window", RelHasPart, 0.5, map[string]any{"optional": true, "note": "only while it is running"})
 	e("process", "not-physical", RelIsA, 1.0, nil)
 	e("process", "program", RelRequires, 1.0, map[string]any{"hard": true})
 	e("process", "operating-system", RelRequires, 1.0, map[string]any{"hard": true})
@@ -403,20 +407,45 @@ func seedDesktopWorld(g *Graph) {
 	e("process", "state.running", RelHasState, 1.0, nil)
 	// A program is started by opening it: clicking an icon or launcher that
 	// stands for it, or typing its command in a terminal.
-	e("act.open", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
-	e("act.open", "act.double-click", RelMeans, 0.5, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
-	e("act.open", "act.type", RelMeans, 0.4, map[string]any{"scope": "program", "target": "desktop.terminal", "requires": "desktop.terminal", "note": "run its command in a terminal"})
+	// Opening a program that is not on screen: act on something that
+	// represents it. Which icon or launcher represents this particular
+	// program is knowledge about the environment (learned or taught as pixel
+	// patterns); the engine never guesses.
+	e("act.open", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.launcher", "requires": "desktop.launcher"})
+	e("act.open", "act.double-click", RelMeans, 0.55, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
+	e("act.open", "act.click", RelMeans, 0.4, map[string]any{"scope": "program", "target": "desktop.icon", "requires": "desktop.icon"})
+	e("act.open", "act.type", RelMeans, 0.4, map[string]any{"scope": "program", "target": "desktop.terminal", "requires": "desktop.terminal", "command": true, "note": "run its command in a terminal"})
+	e("act.close", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.window-button.close"})
+	e("act.close", "act.key", RelMeans, 0.35, map[string]any{"scope": "program", "key": "ctrl+q"})
+	e("act.minimize", "act.click", RelMeans, 0.5, map[string]any{"scope": "program", "target": "desktop.window-button.minimize"})
+	e("act.maximize", "act.click", RelMeans, 0.5, map[string]any{"scope": "program", "target": "desktop.window-button.maximize"})
 
-	add("desktop.file-manager", "file manager", "a program that shows files and folders", KindSoftware, aliases("file manager", "files", "file browser"), taskable())
-	add("desktop.terminal", "terminal", "a program in which you type commands to the operating system", KindSoftware, aliases("terminal", "console", "command line", "shell"), taskable())
-	add("desktop.web-browser", "web browser", "a program that shows web pages", KindSoftware, aliases("browser", "web browser", "firefox", "internet"), taskable())
-	add("desktop.text-editor", "text editor", "a program to write and change text files", KindSoftware, aliases("text editor", "editor", "notepad"), taskable())
+	add("desktop.file-manager", "file manager", "a program that shows files and folders", KindSoftware, aliases("file manager", "files", "file browser"), taskable(), probes("pixel.prototype"))
+	add("desktop.terminal", "terminal", "a program in which you type commands to the operating system", KindSoftware, aliases("terminal", "console", "command line", "shell"), taskable(), probes("pixel.prototype"))
+	add("desktop.web-browser", "web browser", "a program that shows web pages", KindSoftware, aliases("browser", "web browser", "firefox", "internet"), taskable(), probes("pixel.prototype"))
+	add("desktop.text-editor", "text editor", "a program to write and change text files", KindSoftware, aliases("text editor", "editor", "notepad"), taskable(), probes("pixel.prototype"))
 	for _, id := range []string{"desktop.file-manager", "desktop.terminal", "desktop.web-browser", "desktop.text-editor"} {
 		e(id, "program", RelIsA, 0.95, nil)
-		e(id, "desktop.window", RelHasPart, 0.9, map[string]any{"optional": true})
 		e(id, "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.open"}, "minMs": 300, "maxMs": 8000})
 	}
-	add("desktop.text-area", "text area", "a region filled with lines of text", KindDesktop)
+	// What programs show: naming a thing names the program that shows it.
+	add("file", "file", "a named piece of information stored on a computer", KindSoftware, aliases("file", "document"), taskable())
+	add("folder", "folder", "a container for files and other folders", KindSoftware, aliases("folder", "directory", "home"), taskable())
+	add("web-page", "web page", "a page of a website shown by a browser", KindSoftware, aliases("web page", "website", "web site", "site", "page", "url", "internet"), taskable())
+	add("command", "command", "a line of text that tells the operating system to run a program", KindSoftware, aliases("command"), taskable())
+	e("file", "information", RelIsA, 0.9, nil)
+	e("folder", "not-physical", RelIsA, 0.8, nil)
+	e("folder", "file", RelHasPart, 0.9, map[string]any{"count": -1, "note": "a folder holds files and folders"})
+	e("web-page", "information", RelIsA, 0.9, nil)
+	e("command", "information", RelIsA, 0.9, nil)
+	e("desktop.file-manager", "file", RelShows, 0.95, nil)
+	e("desktop.file-manager", "folder", RelShows, 0.95, nil)
+	e("desktop.web-browser", "web-page", RelShows, 0.95, nil)
+	e("desktop.terminal", "command", RelShows, 0.9, nil)
+	e("desktop.text-editor", "file", RelShows, 0.7, nil)
+	// A program's icon stands for the things it shows too.
+	e("desktop.icon", "folder", RelRepresents, 0.5, nil)
+	add("desktop.text-area", "text area", "a region filled with lines of text", KindDesktop, attr("area", true))
 	e("desktop.text-area", "image", RelIsA, 0.9, nil)
 	e("desktop.text-area", "desktop.label", RelHasPart, 0.9, map[string]any{"count": -1, "note": "many lines"})
 	e("desktop.terminal", "desktop.text-area", RelHasPart, 0.8, map[string]any{"optional": true})
@@ -439,12 +468,28 @@ func seedDesktopWorld(g *Graph) {
 		e(id, "desktop.window", RelExpect, 0.6, map[string]any{"after": []string{"act.open", "act.double-click"}, "minMs": 300, "maxMs": 8000})
 		e(id, "desktop.context-menu", RelExpect, 0.7, map[string]any{"after": []string{"act.right-click"}, "minMs": 100, "maxMs": 1500, "spatial": "rel.near"})
 	}
-	add("desktop.launcher", "launcher", "a panel or dock item that starts a program", KindDesktop, aliases("launcher", "dock item"), taskable())
+	add("desktop.launcher", "launcher", "a panel or dock item that starts a program", KindDesktop, aliases("launcher", "dock item"), taskable(), salient())
 	e("desktop.launcher", "desktop.panel-button", RelIsA, 0.95, nil)
 	e("desktop.launcher", "desktop.icon", RelIsA, 0.7, nil)
 	e("desktop.launcher", "program", RelRepresents, 0.9, nil)
+	// A launcher is a panel button: it rarely has a name under it, unlike an
+	// icon lying on the desktop.
+	e("desktop.launcher", "desktop.label", RelHasPart, 0.1, map[string]any{"optional": true})
+	// What tells a launcher from other panel items (a clock, a tray): it shows an icon.
+	e("desktop.launcher", "desktop.icon", RelHasPart, 0.95, map[string]any{"optional": true})
+	e("desktop.launcher", "rel.inside", RelLocated, 0.5, map[string]any{"of": "desktop.dock", "optional": true})
 	e("desktop.icon", "program", RelRepresents, 0.5, nil)
 	e("desktop.dock", "desktop.launcher", RelHasPart, 0.8, map[string]any{"optional": true})
+
+	// A context menu is what a right click produces, wherever it is done:
+	// the desktop, a panel, a window's content, an icon.
+	e("desktop", "act.right-click", RelAffords, 0.8, nil)
+	for _, c := range []struct {
+		from string
+		p    float64
+	}{{"desktop", 0.7}, {"desktop.panel", 0.5}, {"desktop.window-content", 0.6}} {
+		e(c.from, "desktop.context-menu", RelExpect, c.p, map[string]any{"after": []string{"act.right-click"}, "minMs": 100, "maxMs": 1500, "spatial": "rel.near"})
+	}
 
 	// ---- Menus: dropdowns and context menus ----------------------------------
 	e("desktop.menu", "act.close", RelAffords, 0.95, nil)
@@ -465,7 +510,7 @@ func seedDesktopWorld(g *Graph) {
 	}
 
 	// ---- Windows: their structure ---------------------------------------------
-	add("desktop.window-content", "window content", "the area of a window below its header, where the program shows things", KindDesktop, hidden())
+	add("desktop.window-content", "window content", "the area of a window below its header, where the program shows things", KindDesktop, hidden(), attr("area", true))
 	add("desktop.window-title", "window title", "the text in a window header that names the window or its program", KindDesktop, hidden())
 	add("desktop.window-border", "window border", "the frame around a window", KindDesktop, hidden())
 	add("desktop.dialog", "dialog", "a small window that asks something or reports something", KindDesktop, aliases("dialog", "dialog box", "popup"), taskable())

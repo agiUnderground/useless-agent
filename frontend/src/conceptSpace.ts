@@ -62,6 +62,7 @@ export interface CSResolution {
   tokens?: string[];
   reason?: string;
   params?: Record<string, unknown>; // key, mods, text named by the request
+  actOn?: string; // concept acted on when it differs from the named one (the named one is what the action should produce)
 }
 
 /** One way of reaching a goal on a concept (a `means` edge of the graph). */
@@ -73,6 +74,7 @@ export interface CSPlan {
   note?: string;
   requires?: string;
   scope?: string;
+  target?: string; // the way acts on an instance of this concept that represents the target (an icon, a launcher)
 }
 
 export interface CSAttempt {
@@ -386,7 +388,8 @@ const normalizeEpisode = (e: any): CSEpisode => ({
         confidence: num(e.target.confidence),
         tokens: list<string>(e.target.tokens),
         reason: e.target.reason ? String(e.target.reason) : undefined,
-        params: e.target.params && typeof e.target.params === 'object' ? (e.target.params as Record<string, unknown>) : undefined
+        params: e.target.params && typeof e.target.params === 'object' ? (e.target.params as Record<string, unknown>) : undefined,
+        actOn: e.target.actOn ? String(e.target.actOn) : undefined
       }
     : undefined,
   plans: list<any>(e?.plans).map(pl => ({
@@ -396,7 +399,8 @@ const normalizeEpisode = (e: any): CSEpisode => ({
     p: num(pl?.p),
     note: pl?.note ? String(pl.note) : undefined,
     requires: pl?.requires ? String(pl.requires) : undefined,
-    scope: pl?.scope ? String(pl.scope) : undefined
+    scope: pl?.scope ? String(pl.scope) : undefined,
+    target: pl?.target ? String(pl.target) : undefined
   })),
   attempts: list<any>(e?.attempts).map(a => ({
     index: num(a?.index),
@@ -551,7 +555,8 @@ export const normalizeGraph = (d: any): { graph: CSGraph; detail?: CSConceptDeta
 export const describePlan = (plan: CSPlan): string => {
   const params = plan.params ?? {};
   const parts: string[] = [];
-  if (params.target) parts.push(`on ${shortConcept(String(params.target))}`);
+  const target = (plan.target ?? params.target) as string | undefined;
+  if (target) parts.push(`on ${shortConcept(String(target))}`);
   if (params.key) parts.push(`key ${String(params.key)}`);
   if (params.where) parts.push(String(params.where));
   if (params.text) parts.push(`"${String(params.text)}"`);

@@ -43,6 +43,7 @@ type Resolution struct {
 	Tokens      []string       `json:"tokens,omitempty"`
 	Reason      string         `json:"reason,omitempty"`
 	Params      map[string]any `json:"params,omitempty"` // key, mods, text named by the request
+	ActOn       string         `json:"actOn,omitempty"`  // concept acted on when it differs from the named one
 }
 
 // Attempt is one try of acting on a recognized instance and verifying the

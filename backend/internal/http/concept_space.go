@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"image"
 	"net/http"
 	"strconv"
 	"time"
@@ -123,4 +125,83 @@ func ConceptSpaceObserveHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.Snapshot(nil))
+}
+
+// ConceptSpaceTeachHandler handles POST /concept-space/teach: stores the
+// pixel pattern of a rectangle of the latest observation as a concept's
+// example ("this icon is the file manager").
+//
+//	{"concept":"desktop.file-manager","rect":{"x0":920,"y0":1035,"x1":952,"y1":1078}}
+func ConceptSpaceTeachHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	s, ok := conceptSpace(w)
+	if !ok {
+		return
+	}
+	var req struct {
+		Concept string `json:"concept"`
+		Rect    struct {
+			X0 int `json:"x0"`
+			Y0 int `json:"y0"`
+			X1 int `json:"x1"`
+			Y1 int `json:"y1"`
+		} `json:"rect"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	if req.Concept == "" || req.Rect.X1 <= req.Rect.X0 || req.Rect.Y1 <= req.Rect.Y0 {
+		writeJSONError(w, http.StatusBadRequest, "concept and a non-empty rect are required")
+		return
+	}
+	obs := s.LatestFrame()
+	if obs == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		img, err := conceptspace.HostCapture(ctx)
+		if err != nil {
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		obs = s.NewObservation(img, "", image.Point{}, false, 0)
+	}
+	rect := conceptspace.Rect{X0: req.Rect.X0, Y0: req.Rect.Y0, X1: req.Rect.X1, Y1: req.Rect.Y1}
+	if err := s.TeachFrame(req.Concept, obs, rect); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Flush(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"result": "taught", "concept": req.Concept, "patterns": s.CountPrototypes(req.Concept)})
+}
+
+// ConceptSpaceTeachImportHandler handles POST /concept-space/teach/import:
+// learns from the labeled examples in the samples directory.
+func ConceptSpaceTeachImportHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	s, ok := conceptSpace(w)
+	if !ok {
+		return
+	}
+	dir := s.SamplesDir()
+	if dir == "" {
+		writeJSONError(w, http.StatusConflict, "no samples directory configured")
+		return
+	}
+	n, err := s.ImportSamples(dir)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.Flush()
+	writeJSON(w, http.StatusOK, map[string]interface{}{"result": "imported", "patterns": n, "dir": dir})
 }

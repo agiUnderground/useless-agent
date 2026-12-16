@@ -65,6 +65,89 @@ func normalizeKey(tok string) (key string, mods []string, ok bool) {
 	return key, mods, key != ""
 }
 
+// vocabulary lists every word the concept space knows (concept names and
+// aliases), so plurals can be folded onto the singular ("files" → "file").
+func vocabulary(g *Graph) map[string]bool {
+	vocab := map[string]bool{}
+	for _, c := range g.Concepts() {
+		for _, w := range Tokenize(c.Name) {
+			vocab[w] = true
+		}
+		for _, a := range c.Aliases {
+			for _, w := range Tokenize(a) {
+				vocab[w] = true
+			}
+		}
+	}
+	return vocab
+}
+
+// irregularLemmas are English words whose lemma is not reached by rules.
+var irregularLemmas = map[string]string{
+	"mice": "mouse", "men": "man", "women": "woman", "children": "child", "feet": "foot",
+	"were": "be", "is": "be", "are": "be", "was": "be", "has": "have", "have": "have", "had": "have",
+	"does": "do", "did": "do", "done": "do", "made": "make", "went": "go", "got": "get", "put": "put",
+}
+
+// lemmatize reduces a word to its dictionary form, guided by the vocabulary
+// of the concept space: the first candidate form that is a known word wins
+// ("files" → "file", "opening" → "open", "clicked" → "click", "typing" →
+// "type", "directories" → "directory"). Unknown words are kept as they are,
+// so names the engine does not know are never mangled into something else.
+func lemmatize(w string, vocab map[string]bool) string {
+	if vocab[w] {
+		return w
+	}
+	if base, ok := irregularLemmas[w]; ok && vocab[base] {
+		return base
+	}
+	if len(w) <= 3 {
+		return w
+	}
+	var candidates []string
+	add := func(c string) {
+		if len(c) >= 2 && c != w {
+			candidates = append(candidates, c)
+		}
+	}
+	switch {
+	case strings.HasSuffix(w, "ies"):
+		add(w[:len(w)-3] + "y")
+	case strings.HasSuffix(w, "ches"), strings.HasSuffix(w, "shes"), strings.HasSuffix(w, "xes"), strings.HasSuffix(w, "ses"), strings.HasSuffix(w, "zes"):
+		add(w[:len(w)-2])
+	case strings.HasSuffix(w, "ing"):
+		stem := w[:len(w)-3]
+		add(stem)
+		add(stem + "e") // typing → type, closing → close
+		if n := len(stem); n >= 2 && stem[n-1] == stem[n-2] && !strings.ContainsRune("aeiou", rune(stem[n-1])) {
+			add(stem[:n-1]) // running → run, dragging → drag
+		}
+	case strings.HasSuffix(w, "ed"):
+		stem := w[:len(w)-2]
+		add(stem)
+		add(stem + "e") // typed → type
+		if n := len(stem); n >= 2 && stem[n-1] == stem[n-2] && !strings.ContainsRune("aeiou", rune(stem[n-1])) {
+			add(stem[:n-1]) // stopped → stop
+		}
+	case strings.HasSuffix(w, "es"):
+		add(w[:len(w)-2])
+	case strings.HasSuffix(w, "s"):
+		add(w[:len(w)-1])
+	}
+	// A verb with a third-person ending ("opens") is a plural-looking word.
+	if strings.HasSuffix(w, "s") {
+		if c := lemmatize(w[:len(w)-1], vocab); vocab[c] {
+			candidates = append(candidates, c)
+		}
+	}
+	for _, c := range candidates {
+		if vocab[c] {
+			return c
+		}
+	}
+	return w
+}
+
 // Tokenize splits a request into lower-case words without stop words.
 func Tokenize(text string) []string {
 	var words []string
@@ -148,7 +231,13 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 		return nil
 	}
 
-	// Object: the longest alias whose words appear as a phrase in the request.
+	// Object: the longest alias whose words appear as a phrase in the
+	// request. Any named concept may match; one that cannot be acted on by
+	// itself is resolved to what provides it.
+	vocab := vocabulary(g)
+	for i, w := range tokens {
+		tokens[i] = lemmatize(w, vocab)
+	}
 	type match struct {
 		c      *Concept
 		phrase []string
@@ -156,7 +245,7 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	}
 	var matches []match
 	for _, c := range g.Concepts() {
-		if !c.Taskable {
+		if !c.IsObject() {
 			continue
 		}
 		for _, alias := range c.Aliases {
@@ -305,11 +394,136 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 		}
 	}
 	reason := "whole display"
-	if target != nil && objectPhrase != nil {
+	actOn := target.ID
+	// Something that cannot be acted on by itself is reached through what
+	// provides it: its kind, or the program that shows it ("open my files"
+	// → the file manager shows files).
+	if !target.Taskable || (actionID != "" && !affords(g, target.ID, actionID) && !IsPrimitive(actionID)) || (actionID != "" && IsPrimitive(actionID) && !affords(g, target.ID, actionID) && !affords(g, target.ID, "act.click") && !affords(g, target.ID, "act.open") && actionID != "act.click") {
+		if provider := providerOf(g, target, actionID); provider != nil {
+			reason = fmt.Sprintf("%s is provided by %s", target.Name, provider.Name)
+			target = provider
+		} else {
+			for _, cid := range g.Ancestors(target.ID) {
+				if c, ok := g.Get(cid); ok && c.Taskable {
+					reason = fmt.Sprintf("%s is a kind of %s", target.Name, c.Name)
+					target = c
+					break
+				}
+			}
+		}
+	}
+	// The named concept may be what the action should produce rather than
+	// what it is done to ("right click context menu"): the concept it is
+	// expected from becomes what is acted on.
+	if actionID != "" && (!IsPrimitive(actionID) || len(g.In(target.ID, RelExpect)) > 0) {
+		var sources []string
+		for _, m := range matches {
+			if m.c.ID == target.ID {
+				continue
+			}
+			if expectsAfter(g, m.c.ID, target.ID, actionID) {
+				sources = append(sources, m.c.ID)
+			}
+		}
+		// With no other distinct object named, the named concept is the
+		// result the action should produce somewhere it is expected from.
+		distinct := 0
+		for _, m := range matches {
+			if m.c.ID != target.ID && !g.IsA(m.c.ID, target.ID) && !g.IsA(target.ID, m.c.ID) {
+				distinct++
+			}
+		}
+		if len(sources) == 0 && distinct == 0 {
+			for _, e := range g.In(target.ID, RelExpect) {
+				if e.From == target.ID {
+					continue
+				}
+				for _, a := range e.MetaStrings("after") {
+					if a == actionID && !containsString(sources, e.From) {
+						sources = append(sources, e.From)
+					}
+				}
+			}
+		}
+		if len(sources) > 0 {
+			actOn = sources[0]
+			if c, ok := g.Get("desktop"); ok && containsString(sources, c.ID) {
+				actOn = c.ID // nothing else was named: the desktop itself is where it is done
+			}
+			if c, ok := g.Get(actOn); ok {
+				reason += fmt.Sprintf("; %s is what the %s should produce", target.Name, actionName)
+				_ = c
+			}
+		}
+	}
+	if objectPhrase != nil && !strings.Contains(reason, "provided by") && !strings.Contains(reason, "kind of") {
 		reason = fmt.Sprintf("object %q via alias %q", target.Name, strings.Join(objectPhrase, " "))
 	}
 	return &Resolution{ConceptID: target.ID, ConceptName: target.Name, ActionID: actionID, ActionName: actionName,
-		Confidence: conf, Tokens: tokens, Reason: reason, Params: params}
+		Confidence: conf, Tokens: tokens, Reason: reason, Params: params, ActOn: actOn}
+}
+
+// providerOf returns the concept that shows the given one and affords the goal.
+func providerOf(g *Graph, c *Concept, actionID string) *Concept {
+	var best *Concept
+	for _, e := range g.In(c.ID, RelShows) {
+		p, ok := g.Get(e.From)
+		if !ok || !p.Taskable {
+			continue
+		}
+		clickFamily := actionID == "act.click" || actionID == "act.double-click" || actionID == "act.right-click"
+		if actionID != "" && !g.IsA(p.ID, c.ID) && !affords(g, p.ID, actionID) && !hasMeans(g, actionID, p.ID) && !(clickFamily && (affords(g, p.ID, "act.click") || affords(g, p.ID, "act.open"))) {
+			continue
+		}
+		if best == nil || e.P > 0 {
+			best = p
+		}
+	}
+	return best
+}
+
+func affords(g *Graph, conceptID, actionID string) bool {
+	for _, cid := range g.Lineage(conceptID) {
+		for _, e := range g.Out(cid, RelAffords) {
+			if e.To == actionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasMeans(g *Graph, goal, target string) bool {
+	for _, e := range g.Out(goal, RelMeans) {
+		if scope := e.MetaString("scope"); scope != "" && !g.IsA(target, scope) && !g.HasPartTo(target, scope) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func expectsAfter(g *Graph, from, to, actionID string) bool {
+	for _, e := range g.Out(from, RelExpect) {
+		if e.To != to {
+			continue
+		}
+		for _, a := range e.MetaStrings("after") {
+			if a == actionID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveWithLLM asks a model to pick the concept and action when the local

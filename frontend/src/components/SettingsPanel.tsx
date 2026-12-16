@@ -468,6 +468,69 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     return () => controller.abort();
   }, [isOpen, activeTab, conceptSpace, selectedSessionId, selectedSessionIp, selectedEngineName]);
 
+  const refreshConceptState = useCallback((targetHost: string) => {
+    fetch(CONFIG.getHttpUrl(targetHost, '/concept-space/state'), { method: 'GET' })
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((data: any) => {
+        const state = normalizeState(data);
+        setConceptSnapshot(prev => (prev && prev.updatedAt >= state.snapshot.updatedAt ? prev : state.snapshot));
+        setConceptEpisodes(state.episodes);
+      })
+      .catch((error: unknown) => setConceptError((error as Error)?.message ?? 'concept space unavailable'));
+  }, []);
+
+  // Teach: the pixel pattern of a rect of the last observation becomes a concept's example.
+  const handleConceptTeach = useCallback(async (concept: string, rect: { x0: number; y0: number; x1: number; y1: number }): Promise<string | null> => {
+    const targetHost = selectedSessionIp || selectedSessionId;
+    if (!targetHost) return 'no session';
+    try {
+      const response = await fetch(CONFIG.getHttpUrl(targetHost, '/concept-space/teach'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ concept, rect })
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => response.statusText);
+        let msg = text;
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed?.error) msg = parsed.error;
+        } catch {
+          // plain text error
+        }
+        return msg || `HTTP ${response.status}`;
+      }
+      refreshConceptState(targetHost);
+      return null;
+    } catch (error) {
+      return (error as Error)?.message ?? 'teach failed';
+    }
+  }, [selectedSessionId, selectedSessionIp, refreshConceptState]);
+
+  const handleConceptImport = useCallback(async (): Promise<string | null> => {
+    const targetHost = selectedSessionIp || selectedSessionId;
+    if (!targetHost) return 'no session';
+    try {
+      const response = await fetch(CONFIG.getHttpUrl(targetHost, '/concept-space/teach/import'), { method: 'POST' });
+      if (!response.ok) {
+        const text = await response.text().catch(() => response.statusText);
+        let msg = text;
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed?.error) msg = parsed.error;
+        } catch {
+          // plain text error
+        }
+        return msg || `HTTP ${response.status}`;
+      }
+      const data = await response.json().catch(() => null);
+      refreshConceptState(targetHost);
+      return data?.patterns > 0 ? `Learned ${data.patterns} pixel pattern(s) from the examples in ${data.dir ?? 'the samples directory'}.` : 'No new patterns in the samples directory (put screenshots and a labels.json there).';
+    } catch (error) {
+      return (error as Error)?.message ?? 'import failed';
+    }
+  }, [selectedSessionId, selectedSessionIp, refreshConceptState]);
+
   const handleConceptObserve = useCallback(() => {
     const targetHost = selectedSessionIp || selectedSessionId;
     if (!targetHost) return;
@@ -937,6 +1000,8 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   error={conceptError}
                   busy={conceptBusy}
                   onObserve={handleConceptObserve}
+                  onTeach={handleConceptTeach}
+                  onImportExamples={handleConceptImport}
                 />
               ) : (
                 renderTimeline()

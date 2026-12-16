@@ -107,6 +107,27 @@ func (p *Pixels) SimilarShare(r Rect, n int, c rgb, tol int) float64 {
 	return float64(hits) / float64(n)
 }
 
+// GridShare returns the fraction of an evenly spaced 8×4 grid of samples of
+// r within tol of c: deterministic, for checks that must not flicker.
+func (p *Pixels) GridShare(r Rect, c rgb, tol int) float64 {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.Area() == 0 {
+		return 0
+	}
+	hits, n := 0, 0
+	for gy := 0; gy < 4; gy++ {
+		for gx := 0; gx < 8; gx++ {
+			x := r.X0 + (2*gx+1)*r.W()/16
+			y := r.Y0 + (2*gy+1)*r.H()/8
+			n++
+			if similar(p.At(x, y), c, tol) {
+				hits++
+			}
+		}
+	}
+	return float64(hits) / float64(n)
+}
+
 // UniformRect scores a rectangle as one uniform color distinct from its
 // surroundings: inside/border similarity to the color and outside dissimilarity.
 func (p *Pixels) UniformRect(r Rect, c rgb, tol, n int) RectConfirm {
@@ -133,15 +154,26 @@ func (p *Pixels) UniformRect(r Rect, c rgb, tol, n int) RectConfirm {
 		}
 	}
 	out.Border = float64(hits) / float64(total)
-	// Outside ring sampled directly (rejecting points inside r): subtracting
-	// area shares would amplify sampling noise by the ring/rect area ratio.
+	// Outside ring sampled directly along the four sides (a ring is thin
+	// next to a big rectangle, so rejection sampling would collect too few
+	// points and make the estimate flicker).
 	pad := max(4, min(10, r.H()/4))
-	ring := r.Pad(pad).Clamp(p.obs.W, p.obs.H)
 	hits, total = 0, 0
-	for i := 0; i < n*6 && total < n; i++ {
-		x := ring.X0 + p.obs.rng.Intn(max(1, ring.W()))
-		y := ring.Y0 + p.obs.rng.Intn(max(1, ring.H()))
-		if r.ContainsPoint(x, y) {
+	for i := 0; i < n; i++ {
+		along := p.obs.rng.Float64()
+		off := 1 + p.obs.rng.Intn(pad)
+		var x, y int
+		switch p.obs.rng.Intn(4) {
+		case 0: // above
+			x, y = r.X0+int(along*float64(r.W())), r.Y0-off
+		case 1: // below
+			x, y = r.X0+int(along*float64(r.W())), r.Y1+off
+		case 2: // left
+			x, y = r.X0-off, r.Y0+int(along*float64(r.H()))
+		default: // right
+			x, y = r.X1+off, r.Y0+int(along*float64(r.H()))
+		}
+		if x < 0 || y < 0 || x >= p.obs.W || y >= p.obs.H || r.ContainsPoint(x, y) {
 			continue
 		}
 		total++
@@ -538,4 +570,79 @@ func LineRegularity(lines []TextLine) float64 {
 	}
 	variance /= float64(len(pitches))
 	return sqrt(variance) / mean
+}
+
+// RefineForeground narrows a coarse foreground region to where the
+// foreground actually ends on each side (binary search with row/column
+// probes against the background color).
+func (p *Pixels) RefineForeground(r Rect, bg rgb, span int) Rect {
+	r = r.Clamp(p.obs.W, p.obs.H)
+	if r.W() < 16 || r.H() < 16 {
+		return r
+	}
+	fgRow := func(y int) bool {
+		hits, n := 0, 0
+		for i := 0; i < 12; i++ {
+			x := r.X0 + (2*i+1)*r.W()/24
+			n++
+			if dist(p.At(x, y), bg) > 40 {
+				hits++
+			}
+		}
+		return hits*2 >= n
+	}
+	fgCol := func(x int) bool {
+		hits, n := 0, 0
+		for i := 0; i < 12; i++ {
+			y := r.Y0 + (2*i+1)*r.H()/24
+			n++
+			if dist(p.At(x, y), bg) > 40 {
+				hits++
+			}
+		}
+		return hits*2 >= n
+	}
+	search := func(lo, hi int, inside func(int) bool, vertical bool) (int, bool) {
+		if hi < lo {
+			lo, hi = hi, lo
+		}
+		if inside(lo) == inside(hi) {
+			return 0, false
+		}
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if inside(mid) == inside(lo) {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return hi, true
+	}
+	in := fgRow
+	if v, ok := search(max(0, r.Y0-span), min(p.obs.H-1, r.Y0+span), in, true); ok && fgRow(v) {
+		r.Y0 = v
+	} else if ok {
+		r.Y0 = v + 1
+	}
+	if v, ok := search(max(0, r.Y1-1-span), min(p.obs.H-1, r.Y1-1+span), in, true); ok && !fgRow(v) {
+		r.Y1 = v
+	} else if ok {
+		r.Y1 = v + 1
+	}
+	in = fgCol
+	if v, ok := search(max(0, r.X0-span), min(p.obs.W-1, r.X0+span), in, false); ok && fgCol(v) {
+		r.X0 = v
+	} else if ok {
+		r.X0 = v + 1
+	}
+	if v, ok := search(max(0, r.X1-1-span), min(p.obs.W-1, r.X1-1+span), in, false); ok && !fgCol(v) {
+		r.X1 = v
+	} else if ok {
+		r.X1 = v + 1
+	}
+	if r.W() < 16 || r.H() < 16 {
+		return Rect{}
+	}
+	return r
 }

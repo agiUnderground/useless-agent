@@ -9,6 +9,8 @@ import {
   CSExpectation,
   CSGraph,
   CSInstance,
+  CSPlan,
+  CSRect,
   CSProber,
   CSSnapshot,
   conceptColor,
@@ -38,6 +40,10 @@ interface ConceptSpacePanelProps {
   error?: string | null;
   busy: boolean;
   onObserve: (concept?: string) => void;
+  /** Stores the pixel pattern of a rect of the last observation as a concept's example. Resolves with an error message or null. */
+  onTeach?: (concept: string, rect: CSRect) => Promise<string | null>;
+  /** Learns from the labeled examples in the samples directory. Resolves with an error message or null. */
+  onImportExamples?: () => Promise<string | null>;
 }
 
 // Virtual size of the concept graph (scaled to the column by its viewBox).
@@ -142,7 +148,13 @@ const ExpectationView: React.FC<{ exp: CSExpectation }> = ({ exp }) => (
   </div>
 );
 
-const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessionIp, isOpen, snapshot, episodes, error, busy, onObserve }) => {
+const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessionIp, isOpen, snapshot, episodes, error, busy, onObserve, onTeach, onImportExamples }) => {
+  // Teaching: pick a concept, drag a box over the observation.
+  const [teachConcept, setTeachConcept] = useState('');
+  const [teachDrag, setTeachDrag] = useState<CSRect | null>(null);
+  const [teachStart, setTeachStart] = useState<{ x: number; y: number } | null>(null);
+  const [teachMessage, setTeachMessage] = useState<string | null>(null);
+  const [teaching, setTeaching] = useState(false);
   const [selectedConcept, setSelectedConcept] = useState<string | null>(null);
   const [graph, setGraph] = useState<CSGraph | null>(null);
   const [detail, setDetail] = useState<CSConceptDetail | null>(null);
@@ -177,7 +189,66 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
     setGraph(null);
     setDetail(null);
     setShownFrameUrl(null);
+    setTeachConcept('');
+    setTeachDrag(null);
+    setTeachMessage(null);
   }, [sessionId, sessionIp]);
+
+  // Concepts that can be taught: the things a request can be about.
+  const teachable = useMemo(() => {
+    const fromGraph = (graph?.nodes ?? []).filter(n => n.taskable).map(n => ({ id: n.id, name: n.name }));
+    if (fromGraph.length > 0) return fromGraph;
+    // Before the graph is loaded: the concepts the snapshot names.
+    const seen = new Map<string, string>();
+    const add = (id?: string, name?: string) => { if (id && !seen.has(id)) seen.set(id, name || shortConcept(id)); };
+    add(snapshot?.task?.target?.conceptId, snapshot?.task?.target?.conceptName);
+    (snapshot?.onScreen ?? []).forEach(i => add(i.concept, i.conceptName));
+    return [...seen].map(([id, name]) => ({ id, name }));
+  }, [graph, snapshot]);
+  useEffect(() => {
+    if (!teachConcept && teachable.length > 0) setTeachConcept(teachable[0].id);
+  }, [teachable, teachConcept]);
+
+  // Pointer position in frame coordinates (the overlay's viewBox is the frame).
+  const framePoint = (e: React.PointerEvent): { x: number; y: number } | null => {
+    const svg = e.currentTarget as SVGSVGElement;
+    if (!frame) return null;
+    const box = svg.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return null;
+    return {
+      x: Math.round(((e.clientX - box.left) / box.width) * frame.width),
+      y: Math.round(((e.clientY - box.top) / box.height) * frame.height)
+    };
+  };
+  const onTeachPointerDown = (e: React.PointerEvent) => {
+    if (!onTeach || !teachConcept) return;
+    const p = framePoint(e);
+    if (!p) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setTeachStart(p);
+    setTeachDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+    setTeachMessage(null);
+  };
+  const onTeachPointerMove = (e: React.PointerEvent) => {
+    if (!teachStart) return;
+    const p = framePoint(e);
+    if (!p) return;
+    setTeachDrag(d => d ? { x0: d.x0, y0: d.y0, x1: p.x, y1: p.y } : d);
+  };
+  const onTeachPointerUp = async () => {
+    const start = teachStart;
+    const d = teachDrag;
+    setTeachStart(null);
+    setTeachDrag(null);
+    if (!start || !d || !onTeach || !teachConcept) return;
+    const rect: CSRect = { x0: Math.min(d.x0, d.x1), y0: Math.min(d.y0, d.y1), x1: Math.max(d.x0, d.x1), y1: Math.max(d.y0, d.y1) };
+    if (rect.x1 - rect.x0 < 4 || rect.y1 - rect.y0 < 4) return;
+    setTeaching(true);
+    const err = await onTeach(teachConcept, rect);
+    setTeaching(false);
+    const name = teachable.find(t => t.id === teachConcept)?.name ?? teachConcept;
+    setTeachMessage(err ? err : `Taught: this is the ${name} (${rect.x1 - rect.x0}×${rect.y1 - rect.y0} px). It is now recognized by its pixels.`);
+  };
 
   const rootConcept = selectedConcept ?? snapshot?.task?.target?.conceptId ?? null;
 
@@ -276,6 +347,9 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                   <div className="cs-res-arrow">→</div>
                   <div className="cs-res-step"><div className="cs-label">goal</div><div className="cs-res-value">{task.target.actionName}</div><div className="cs-muted">{task.target.actionId}</div></div>
                   <div className="cs-res-step"><div className="cs-label">resolved by</div><div className="cs-res-value">{task.target.by}</div><div className="cs-muted">p {fmtP(task.target.confidence)}</div></div>
+                  {task.target.actOn && task.target.actOn !== task.target.conceptId && (
+                    <div className="cs-res-step"><div className="cs-label">done on</div><div className="cs-res-value">{detail?.concept?.id === task.target.actOn ? detail.concept.name : shortConcept(task.target.actOn)}</div><div className="cs-muted">{task.target.conceptName} is what should appear</div></div>
+                  )}
                   {task.target.params?.key != null && (
                     <div className="cs-res-step"><div className="cs-label">key</div><div className="cs-res-value">{[...(Array.isArray(task.target.params.mods) ? (task.target.params.mods as string[]) : []), String(task.target.params.key)].join('+')}</div></div>
                   )}
@@ -286,7 +360,7 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                 {task.plans && task.plans.length > 0 && (
                   <div className="cs-plans">
                     <div className="cs-label">ways to reach the goal (from the concept graph, most probable first)</div>
-                    {task.plans.map((pl, i) => <div key={`${pl.goal}:${pl.primitive}:${i}`} className="cs-plan">{describePlan(pl)}</div>)}
+                    {task.plans.map((pl: CSPlan, i) => <div key={`${pl.goal}:${pl.primitive}:${pl.scope ?? ''}:${i}`} className="cs-plan">{describePlan(pl)}{pl.requires ? <span className="cs-muted"> — needs {shortConcept(pl.requires)} on screen</span> : null}</div>)}
                   </div>
                 )}
                 {task.target.tokens && task.target.tokens.length > 0 && (
@@ -321,7 +395,10 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                 {task.expectations.map((e, i) => <ExpectationView key={`${e.conceptId}:${i}`} exp={e} />)}
               </div>
             )}
-            {task && task.llmRequests > 0 && <div className="cs-muted">{task.llmRequests} LLM request(s) — the local tokenizer could not map the request.</div>}
+            {task && task.llmRequests > 0 && <div className="cs-muted">{task.llmRequests} LLM request(s): the local tokenizer could not map the request, so the model chose the concept and goal once.</div>}
+            {task?.plans && task.plans.some(pl => pl.requires) && (
+              <div className="cs-muted">Ways marked with a requirement need that concept on screen; ways marked "on …" act on something that represents the target (an icon or a launcher known by its pixel pattern).</div>
+            )}
           </Section>
 
           {/* ---- Concepts on screen --------------------------------------- */}
@@ -404,11 +481,22 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                 <img src={shownFrameUrl} alt="Observed screen" />
               ) : <div className="cs-muted">no frame</div>}
               {frame && (
-                <svg className="cs-overlay" viewBox={`0 0 ${frame.width} ${frame.height}`} preserveAspectRatio="none">
+                <svg
+                  className={`cs-overlay ${onTeach && teachConcept ? 'is-teachable' : ''}`}
+                  viewBox={`0 0 ${frame.width} ${frame.height}`}
+                  preserveAspectRatio="none"
+                  onPointerDown={onTeachPointerDown}
+                  onPointerMove={onTeachPointerMove}
+                  onPointerUp={onTeachPointerUp}
+                  onPointerCancel={() => { setTeachStart(null); setTeachDrag(null); }}
+                >
                   {entropyCells.map(({ cell, rect }) => (
                     <rect key={cell.index} x={rect.x0} y={rect.y0} width={Math.max(1, rect.x1 - rect.x0)} height={Math.max(1, rect.y1 - rect.y0)}
                       className={`cs-entropy-cell ${cell.spike ? 'is-spike' : ''}`} opacity={Math.min(0.75, 0.08 + cell.changed)} />
                   ))}
+                  {teachDrag && (
+                    <rect className="cs-teach-box" x={Math.min(teachDrag.x0, teachDrag.x1)} y={Math.min(teachDrag.y0, teachDrag.y1)} width={Math.abs(teachDrag.x1 - teachDrag.x0)} height={Math.abs(teachDrag.y1 - teachDrag.y0)} />
+                  )}
                   {overlayRects.map(({ inst, rect }) => (
                     <g key={`${inst.id}:${inst.concept}`} className={`cs-box ${inst.identified ? 'is-identified' : ''}`} onClick={() => setSelectedConcept(inst.concept)}>
                       <rect x={rect.x0} y={rect.y0} width={Math.max(1, rect.x1 - rect.x0)} height={Math.max(1, rect.y1 - rect.y0)} style={{ stroke: conceptColor(conceptKind.get(inst.concept)) }} />
@@ -426,6 +514,20 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                 <span>{entropy.spikes} spike{entropy.spikes === 1 ? '' : 's'}</span>
                 <span>interval {fmtMs(entropy.interval / 1e6)} → {fmtMs(entropy.next / 1e6)}</span>
                 <span>{fmtCount(entropy.pixels)} px sampled</span>
+              </div>
+            )}
+            {onTeach && (
+              <div className="cs-teach">
+                <div className="cs-label">teach a pixel pattern — the engine learns a concept from an example</div>
+                <div className="cs-teach-row">
+                  <span>this is a</span>
+                  <select className="cs-select" value={teachConcept} onChange={e => setTeachConcept(e.target.value)} aria-label="Concept to teach">
+                    {teachable.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                  <span>— drag a box around it on the observation{teaching ? '…' : ''}</span>
+                  {onImportExamples && <button type="button" className="cs-btn" onClick={async () => { const err = await onImportExamples(); setTeachMessage(err ?? 'Learned from the examples in the samples directory.'); }}>LEARN FROM EXAMPLES</button>}
+                </div>
+                {teachMessage && <div className={`cs-teach-message ${/^(Taught|Learned|No new)/.test(teachMessage) ? 'is-ok' : 'is-bad'}`}>{teachMessage}</div>}
               </div>
             )}
             <div className="cs-reads">

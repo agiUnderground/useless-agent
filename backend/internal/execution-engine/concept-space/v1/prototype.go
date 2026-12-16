@@ -116,15 +116,16 @@ func ncc(a, b []float32) float64 {
 }
 
 // CapturePrototype learns the pixel pattern of a confirmed instance region.
-func (s *Space) CapturePrototype(conceptID string, px *Pixels, rect Rect) error {
+// It reports whether a new pattern was added (a near-identical one is not
+// duplicated).
+func (s *Space) CapturePrototype(conceptID string, px *Pixels, rect Rect) (bool, error) {
 	data := normalize(px.sampleGrid(rect, protoW, protoH))
 	pt := Prototype{ConceptID: conceptID, ProberID: "pixel.prototype", Data: data, CreatedAt: time.Now()}
-	// Nearly identical prototypes are not duplicated.
 	s.mu.Lock()
 	for _, existing := range s.prototypes[conceptID] {
 		if ncc(existing.Data, data) > 0.97 {
 			s.mu.Unlock()
-			return nil
+			return false, nil
 		}
 	}
 	list := append([]Prototype(nil), s.prototypes[conceptID]...)
@@ -143,14 +144,14 @@ func (s *Space) CapturePrototype(conceptID string, px *Pixels, rect Rect) error 
 	env := s.env
 	s.mu.Unlock()
 	if s.store == nil || env == "" {
-		return nil
+		return true, nil
 	}
 	for _, p := range list {
 		if err := s.store.SavePrototype(env, p); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // prototypeProber matches learned pixel prototypes of concepts against
@@ -162,7 +163,12 @@ func (prototypeProber) Kind() string { return "pixel" }
 func (prototypeProber) Desc() string {
 	return "Matches learned pixel patterns (prototypes captured from confirmed instances) against each candidate item by normalized correlation."
 }
-func (prototypeProber) Needs() []string { return []string{"desktop.panel-button"} }
+
+// Needs: pixel patterns are matched on anything that can stand for a
+// concept: panel items (launchers), window buttons, icons and windows.
+func (prototypeProber) Needs() []string {
+	return []string{"desktop.panel-button", "desktop.window-button", "desktop.icon", "desktop.window"}
+}
 
 func (p prototypeProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	s := scope.Space
@@ -175,23 +181,49 @@ func (p prototypeProber) Probe(ctx context.Context, obs *Observation, px *Pixels
 			rect = cr
 		}
 	}
-	sample := normalize(px.sampleGrid(rect, protoW, protoH))
-	var out []*Evidence
+	// The extent a prober finds may differ a little from the extent an
+	// example was taught with (a window's body without its header), so a
+	// few nearby extents are tried and the best match wins.
+	variants := []Rect{rect}
+	if scope.Anchor != nil && scope.Anchor.ConceptID == "desktop.window" {
+		variants = append(variants,
+			Rect{X0: rect.X0, Y0: max(0, rect.Y0-30), X1: rect.X1, Y1: rect.Y1},
+			Rect{X0: rect.X0, Y0: rect.Y0, X1: rect.X1, Y1: min(obs.H, rect.Y1+4)})
+	}
 	s.mu.RLock()
-	for conceptID, list := range s.prototypes {
-		best, bestNCC := Prototype{}, 0.0
-		for _, pt := range list {
-			if v := ncc(pt.Data, sample); v > bestNCC {
-				best, bestNCC = pt, v
-			}
-		}
-		if bestNCC <= protoNCCFloor {
-			continue
-		}
-		conf := round(clamp((bestNCC-protoNCCFloor)/protoNCCSpan, 0, 0.98), 2)
-		out = append(out, &Evidence{ConceptID: conceptID, ProberID: p.ID(), Conf: conf, Rect: scope.Rect, At: time.Now(),
-			Details: map[string]any{"ncc": round(bestNCC, 3), "patternRect": rectDetails(rect), "shape": "rectangle", "shapeConf": 0.7, "capturedAt": best.CreatedAt}})
+	prototypes := make(map[string][]Prototype, len(s.prototypes))
+	for k, v := range s.prototypes {
+		prototypes[k] = v
 	}
 	s.mu.RUnlock()
+	if len(prototypes) == 0 {
+		return nil, nil // nothing learned yet: identity comes from structure
+	}
+	type match struct {
+		conceptID string
+		pt        Prototype
+		ncc       float64
+	}
+	bestOf := map[string]match{}
+	for _, v := range variants {
+		sample := normalize(px.sampleGrid(v, protoW, protoH))
+		for conceptID, list := range prototypes {
+			for _, pt := range list {
+				val := ncc(pt.Data, sample)
+				if val <= protoNCCFloor {
+					continue
+				}
+				if b, ok := bestOf[conceptID]; !ok || val > b.ncc {
+					bestOf[conceptID] = match{conceptID, pt, val}
+				}
+			}
+		}
+	}
+	var out []*Evidence
+	for _, best := range bestOf {
+		conf := round(clamp((best.ncc-protoNCCFloor)/protoNCCSpan, 0, 0.98), 2)
+		out = append(out, &Evidence{ConceptID: best.conceptID, ProberID: p.ID(), Conf: conf, Rect: scope.Rect, At: time.Now(),
+			Details: map[string]any{"ncc": round(best.ncc, 3), "patternRect": rectDetails(rect), "shape": "rectangle", "shapeConf": 0.7, "capturedAt": best.pt.CreatedAt}})
+	}
 	return out, nil
 }

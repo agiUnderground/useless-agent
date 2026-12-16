@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
 import ConceptSpacePanel from '../components/ConceptSpacePanel';
 import { normalizeSnapshot } from '../conceptSpace';
@@ -65,6 +65,27 @@ describe('ConceptSpacePanel', () => {
     expect(screen.getAllByText('1×').length).toBeGreaterThan(0);
     expect(screen.getByText(/14 glyphs/)).toBeTruthy();
     expect(screen.getByText(/33.9k of 2.07M px probed \(1\.60%\)/)).toBeTruthy();
+  });
+
+  it('offers teaching by dragging a box on the observation and sends it', async () => {
+    const onTeach = vi.fn(async () => null);
+    const onImportExamples = vi.fn(async () => 'Learned 2 pixel patterns from the examples.');
+    render(<ConceptSpacePanel sessionId="s1" sessionIp="10.0.0.1" isOpen snapshot={snapshot} episodes={[]} busy={false} onObserve={() => {}} onTeach={onTeach} onImportExamples={onImportExamples} />);
+    expect(screen.getByText(/teach a pixel pattern/i)).toBeTruthy();
+    fireEvent.click(screen.getByText('LEARN FROM EXAMPLES'));
+    expect(await screen.findByText(/Learned 2 pixel patterns/)).toBeTruthy();
+    // A drag on the overlay teaches the selected concept's box.
+    const overlay = document.querySelector('.cs-overlay') as SVGSVGElement;
+    overlay.setPointerCapture = () => {};
+    overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 480, height: 270, right: 480, bottom: 270, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.pointerDown(overlay, { clientX: 48, clientY: 54, pointerId: 1 });
+    fireEvent.pointerMove(overlay, { clientX: 144, clientY: 108, pointerId: 1 });
+    fireEvent.pointerUp(overlay, { clientX: 144, clientY: 108, pointerId: 1 });
+    await waitFor(() => expect(onTeach).toHaveBeenCalledTimes(1));
+    const [concept, rect] = onTeach.mock.calls[0] as unknown as [string, { x0: number; y0: number; x1: number; y1: number }];
+    expect(concept).toBe('desktop.applications-button');
+    expect(rect).toEqual({ x0: 192, y0: 216, x1: 576, y1: 432 });
+    expect(await screen.findByText(/^Taught: this is the applications button/)).toBeTruthy();
   });
 
   it('renders probers with runtime scores and triggers an observation on request', () => {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -317,6 +318,7 @@ func (f *fakeReporter) CleanupUserAssist(taskID string)            {}
 
 // fakeActuator records actions.
 type fakeActuator struct {
+	advance     func() // called on every action (advances the fake screen)
 	clicks      [][2]int
 	rightClicks [][2]int
 	doubleClick [][2]int
@@ -328,18 +330,30 @@ type fakeActuator struct {
 
 func (a *fakeActuator) Click(ctx context.Context, x, y int) error {
 	a.clicks = append(a.clicks, [2]int{x, y})
+	if a.advance != nil {
+		a.advance()
+	}
 	return a.err
 }
 func (a *fakeActuator) DoubleClick(ctx context.Context, x, y int) error {
 	a.doubleClick = append(a.doubleClick, [2]int{x, y})
+	if a.advance != nil {
+		a.advance()
+	}
 	return a.err
 }
 func (a *fakeActuator) RightClick(ctx context.Context, x, y int) error {
 	a.rightClicks = append(a.rightClicks, [2]int{x, y})
+	if a.advance != nil {
+		a.advance()
+	}
 	return a.err
 }
 func (a *fakeActuator) MoveTo(ctx context.Context, x, y int) error {
 	a.moves = append(a.moves, [2]int{x, y})
+	if a.advance != nil {
+		a.advance()
+	}
 	return a.err
 }
 func (a *fakeActuator) TypeText(ctx context.Context, text string) error {
@@ -348,21 +362,31 @@ func (a *fakeActuator) TypeText(ctx context.Context, text string) error {
 }
 func (a *fakeActuator) TapKey(ctx context.Context, key string, mods []string) error {
 	a.keys = append(a.keys, strings.Join(append(append([]string{}, mods...), key), "+"))
+	if a.advance != nil {
+		a.advance()
+	}
 	return a.err
 }
 func (a *fakeActuator) Scroll(ctx context.Context, x, y, amount int) error   { return a.err }
 func (a *fakeActuator) DragTo(ctx context.Context, x, y, toX, toY int) error { return a.err }
 
-// frameSource serves frames in order; the last one repeats.
-type frameSource struct{ frames []image.Image }
+// frameSource serves the current frame until the engine acts; acting
+// advances to the next frame (the screen changes only when something is
+// done to it).
+type frameSource struct {
+	frames []image.Image
+	acted  int
+}
 
 func (f *frameSource) capture(ctx context.Context) (image.Image, error) {
-	if len(f.frames) == 1 {
-		return f.frames[0], nil
+	return f.frames[min(f.acted, len(f.frames)-1)], nil
+}
+
+// advance moves to the next frame (called by the fake actuator).
+func (f *frameSource) advance() {
+	if f.acted < len(f.frames)-1 {
+		f.acted++
 	}
-	img := f.frames[0]
-	f.frames = f.frames[1:]
-	return img, nil
 }
 
 func TestRunnerClicksApplicationsButton(t *testing.T) {
@@ -372,6 +396,7 @@ func TestRunnerClicksApplicationsButton(t *testing.T) {
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
 	src := &frameSource{frames: []image.Image{before, after}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-1", Request: "open applications menu", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
@@ -398,7 +423,7 @@ func TestRunnerClicksApplicationsButton(t *testing.T) {
 		t.Fatalf("expectation test = %+v", ep.Expectations[0].Test)
 	}
 	// The confirmed pixel pattern becomes a prototype of the concept.
-	if len(s.prototypes[CApplicationsButton]) != 1 {
+	if len(s.prototypes[CApplicationsButton]) < 1 {
 		t.Fatalf("prototypes = %+v", s.prototypes)
 	}
 	if len(ep.Timeline) == 0 {
@@ -444,6 +469,7 @@ func TestRunnerMenuNeverAppears(t *testing.T) {
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
 	src := &frameSource{frames: []image.Image{before}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-2", Request: "click the applications button", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, MaxAttempts: 1})
 	// Shorten the expectation window so the test is quick.
@@ -476,6 +502,7 @@ func TestRunnerCanceled(t *testing.T) {
 	rep := &fakeReporter{}
 	ctx, cancel := context.WithCancel(context.Background())
 	src := &frameSource{frames: []image.Image{before}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-3", Request: "open applications menu", Reporter: rep, Actuator: act, NoSentinel: true, Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond})
 	for _, e := range s.Graph().Out(CApplicationsButton, RelExpect) {
 		e.Meta["maxMs"] = 5000.0
@@ -588,7 +615,7 @@ func TestPlans(t *testing.T) {
 	// Ways that need a concept that is not on screen are skipped at run time.
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "t", Request: "open the file manager", NoSentinel: true})
 	res := &Resolution{ConceptID: "desktop.file-manager", ActionID: "act.open"}
-	usable := r.usablePlans(s.Plans("act.open", "desktop.file-manager"), res)
+	usable := r.usablePlans(s.Plans("act.open", "desktop.file-manager"), res, "desktop.file-manager")
 	for _, p := range usable {
 		if p.Requires != "" {
 			t.Fatalf("way needing %s must be skipped while it is absent: %+v", p.Requires, usable)
@@ -673,7 +700,7 @@ func TestPrototypeRecognizesLearnedPattern(t *testing.T) {
 	if !ok {
 		t.Fatalf("anchor has no content rect: %+v", insts[0].Anchor.Details)
 	}
-	if err := s.CapturePrototype(CApplicationsButton, px, content); err != nil {
+	if _, err := s.CapturePrototype(CApplicationsButton, px, content); err != nil {
 		t.Fatal(err)
 	}
 	// Now the same pattern sits at the right end only: structure (left-end)
@@ -839,6 +866,7 @@ func TestRunnerClosesMenu(t *testing.T) {
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
 	src := &frameSource{frames: []image.Image{open, closed}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-close", Request: "close a menu", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
@@ -900,6 +928,7 @@ func TestRunnerClosesWindowThroughItsButton(t *testing.T) {
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
 	src := &frameSource{frames: []image.Image{before, after}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-win", Request: "close the window", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
@@ -912,7 +941,7 @@ func TestRunnerClosesWindowThroughItsButton(t *testing.T) {
 		t.Fatalf("clicks = %v keys = %v (close button at %+v)", act.clicks, act.keys, close.Rect)
 	}
 	// The summary goes into the task's detail; the card keeps the prompt.
-	if !strings.Contains(rep.detail, "close window") || rep.detail == "close the window" {
+	if !strings.Contains(rep.detail, "close by click on close button") || rep.detail == "close the window" {
 		t.Fatalf("task detail = %q", rep.detail)
 	}
 }
@@ -926,6 +955,7 @@ func TestRunnerRightClickOpensContextMenu(t *testing.T) {
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
 	src := &frameSource{frames: []image.Image{before, after}}
+	act.advance = src.advance
 	r := NewRunner(RunnerDeps{Space: s, TaskID: "task-ctx", Request: "right click the icon", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
@@ -955,8 +985,9 @@ func TestPersistenceAcrossRestart(t *testing.T) {
 	before := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().img
 	after := newSynthScreen(1920, 1080).withPanel().withApplicationsButton().withMenu().img
 	src := &frameSource{frames: []image.Image{before, after}}
+	act := &fakeActuator{advance: src.advance}
 	rep := &fakeReporter{}
-	r := NewRunner(RunnerDeps{Space: s1, TaskID: "task-p", Request: "open applications menu", Reporter: rep, Actuator: &fakeActuator{}, NoSentinel: true,
+	r := NewRunner(RunnerDeps{Space: s1, TaskID: "task-p", Request: "open applications menu", Reporter: rep, Actuator: act, NoSentinel: true,
 		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -973,7 +1004,7 @@ func TestPersistenceAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if len(s2.prototypes[CApplicationsButton]) != 1 {
+	if len(s2.prototypes[CApplicationsButton]) < 1 {
 		t.Fatalf("prototypes lost: %+v", s2.prototypes)
 	}
 	if p := s2.EdgeProb(mustEdge(t, s2, CApplicationsButton, RelRequires, CLabel)); p <= 0.7 {
@@ -984,5 +1015,204 @@ func TestPersistenceAcrossRestart(t *testing.T) {
 	}
 	if st := s2.envStats["panel.top"]; st < 0.9 {
 		t.Fatalf("environment statistics lost: %v", st)
+	}
+}
+
+func TestLemmatizationAndAssociation(t *testing.T) {
+	g := SeedGraph()
+	cases := []struct {
+		text, concept, action string
+	}{
+		{"open the files", "desktop.file-manager", "act.open"},                        // files → file; the file manager shows files
+		{"open my home folder", "desktop.file-manager", "act.open"},                   // folder is shown by the file manager
+		{"opening the file manager", "desktop.file-manager", "act.open"},              // opening → open
+		{"show me a website", "desktop.web-browser", "act.open"},                      // a web page is shown by the browser
+		{"minimizing the windows", CWindow, "act.minimize"},                           // minimizing → minimize, windows → window
+		{"close all the menus", CMenu, "act.close"},                                   // menus → menu
+		{"double-clicking the directory", "desktop.file-manager", "act.double-click"}, // directory is a folder
+		{"scrolling", "display", "act.scroll"},
+	}
+	for _, c := range cases {
+		res := ResolveLocal(g, c.text)
+		if res == nil || res.ConceptID != c.concept || res.ActionID != c.action {
+			t.Errorf("%q → %+v, want %s/%s", c.text, res, c.concept, c.action)
+		}
+	}
+	// Unknown words are never mangled into known ones.
+	if res := ResolveLocal(g, "open the blah"); res == nil || res.ActionID != "act.open" || res.ConceptID != "display" {
+		t.Errorf("unknown object: %+v", res)
+	}
+}
+
+func TestResultAsObjectInversion(t *testing.T) {
+	g := SeedGraph()
+	res := ResolveLocal(g, "right click context menu")
+	if res == nil || res.ConceptID != "desktop.context-menu" || res.ActionID != "act.right-click" {
+		t.Fatalf("resolution = %+v", res)
+	}
+	if res.ActOn != "desktop" {
+		t.Fatalf("the context menu is what a right click on the desktop produces; actOn = %q (%s)", res.ActOn, res.Reason)
+	}
+	// When the object is named too, that object is acted on.
+	res = ResolveLocal(g, "right click the icon for a context menu")
+	if res == nil || res.ActOn != CIcon {
+		t.Fatalf("named object must be acted on: %+v", res)
+	}
+}
+
+func TestUnknownRepresentativeIsNotGuessed(t *testing.T) {
+	s := newTestSpace(t)
+	img := newSynthScreen(1920, 1080).withDesktopIcon(Rect{100, 100, 148, 148}).withDesktopIcon(Rect{300, 100, 348, 148}).img
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-fm", Request: "open file manager", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: func(ctx context.Context) (image.Image, error) { return img, nil }, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusBroken {
+		t.Fatalf("status = %s (%s)", rep.status, rep.detail)
+	}
+	// Nothing may be clicked when no icon is known to be the file manager.
+	if len(act.clicks)+len(act.doubleClick)+len(act.rightClicks)+len(act.keys) != 0 {
+		t.Fatalf("acted without knowing the representative: %+v", act)
+	}
+	if !strings.Contains(rep.detail, "known to be the file manager") || !strings.Contains(rep.detail, "2 icon") {
+		t.Fatalf("reason must say what is unknown and what was seen: %q", rep.detail)
+	}
+}
+
+func TestTaughtRepresentativeOpensProgram(t *testing.T) {
+	s := newTestSpace(t)
+	before := newSynthScreen(1920, 1080).withDesktopIcon(Rect{100, 100, 148, 148}).withDesktopIcon(Rect{300, 100, 348, 148}).img
+	// Teaching: "this icon is the file manager" (a labeled example).
+	if err := s.Teach("desktop.file-manager", before, Rect{96, 96, 144, 160}); err != nil {
+		t.Fatal(err)
+	}
+	after := newSynthScreen(1920, 1080).withDesktopIcon(Rect{100, 100, 148, 148}).withDesktopIcon(Rect{300, 100, 348, 148}).withWindow(Rect{400, 200, 1200, 800}).img
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	src := &frameSource{frames: []image.Image{before, after}}
+	act.advance = src.advance
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-fm2", Request: "open file manager", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.detail)
+	}
+	// Icons are opened with a double click, on the taught icon only.
+	taught := Rect{96, 96, 144, 160}
+	if len(act.doubleClick) != 1 || !taught.Pad(4).ContainsPoint(act.doubleClick[0][0], act.doubleClick[0][1]) {
+		t.Fatalf("double clicks = %v clicks = %v", act.doubleClick, act.clicks)
+	}
+	ep := r.Episode()
+	if ep.Target.ConceptID != "desktop.file-manager" || ep.Expectations[0].ConceptID != CWindow || ep.Expectations[0].Status != "met" {
+		t.Fatalf("target = %+v expectations = %+v", ep.Target, ep.Expectations)
+	}
+	// Success also taught what the resulting window looks like, so the open
+	// program can be found again later (to close it).
+	if n := s.countPrototypes("desktop.file-manager"); n < 2 {
+		t.Fatalf("prototypes after success = %d", n)
+	}
+}
+
+func TestImportSamplesTeaches(t *testing.T) {
+	s := newTestSpace(t)
+	dir := t.TempDir()
+	img := newSynthScreen(1920, 1080).withDesktopIcon(Rect{100, 100, 148, 148}).img
+	if err := SaveSamplePNG(filepath.Join(dir, "a.png"), img); err != nil {
+		t.Fatal(err)
+	}
+	labels := `{"samples":[{"image":"a.png","labels":{"desktop.file-manager":[{"x0":96,"y0":96,"x1":144,"y1":160}],"no-such-concept":[{"x0":0,"y0":0,"x1":10,"y1":10}]}}]}`
+	if err := os.WriteFile(filepath.Join(dir, "labels.json"), []byte(labels), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.ImportSamples(dir)
+	if err != nil || n != 1 {
+		t.Fatalf("imported %d, %v", n, err)
+	}
+	if s.countPrototypes("desktop.file-manager") != 1 {
+		t.Fatal("pattern not learned")
+	}
+	// Importing again does not duplicate a near-identical pattern.
+	if n, _ := s.ImportSamples(dir); n != 0 {
+		t.Fatalf("second import learned %d duplicates", n)
+	}
+}
+
+func TestDockIsAPanelWithLaunchers(t *testing.T) {
+	img := newSynthScreen(1920, 1080).img
+	fill(img, Rect{807, 1031, 1113, 1080}, panelColor)
+	for i, x := range []int{812, 869, 922, 966, 1014, 1070} {
+		col := []color.RGBA{iconBlue, iconDark, iconBlue, green, orange, red}[i]
+		fill(img, Rect{x, 1038, x + 36, 1074}, col)
+	}
+	obs := NewObservation(1, img, nil)
+	var dock *Evidence
+	for _, e := range probe(t, &panelProber{}, obs, Scope{}) {
+		if e.Rect.Y0 > 1000 {
+			dock = e
+		}
+	}
+	if dock == nil || dock.Rect.X0 > 812 || dock.Rect.X1 < 1108 || dock.Rect.Y0 > 1034 {
+		t.Fatalf("dock not found as a panel: %+v", dock)
+	}
+	items := probe(t, &panelItemsProber{}, obs, Scope{Rect: dock.Rect, Anchor: dock})
+	if len(items) != 6 {
+		t.Fatalf("dock launchers = %d: %+v", len(items), items)
+	}
+}
+
+func TestCloseProgramThroughItsWindowNotItsIcon(t *testing.T) {
+	s := newTestSpace(t)
+	icon := Rect{100, 100, 148, 148}
+	win := Rect{400, 200, 1200, 800}
+	withWindow := newSynthScreen(1920, 1080).withDesktopIcon(icon).withWindow(win).img
+	withoutWindow := newSynthScreen(1920, 1080).withDesktopIcon(icon).img
+	// Taught: this icon is the file manager, and this window is the file manager's.
+	_ = s.Teach("desktop.file-manager", withoutWindow, Rect{96, 96, 144, 160})
+	_ = s.Teach("desktop.file-manager", withWindow, win)
+
+	// The program is running: it is closed through its window's close button.
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	src := &frameSource{frames: []image.Image{withWindow, withoutWindow}}
+	act.advance = src.advance
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-close-fm", Request: "close the file manager", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep.status, rep.detail)
+	}
+	if len(act.clicks) != 1 || !win.ContainsPoint(act.clicks[0][0], act.clicks[0][1]) || len(act.keys) != 0 {
+		t.Fatalf("clicks = %v keys = %v (the window's close button must be clicked, nothing else)", act.clicks, act.keys)
+	}
+	if !strings.Contains(rep.detail, "close by click on close button") {
+		t.Fatalf("detail = %q", rep.detail)
+	}
+
+	// The program is not running: nothing may be sent to the desktop (Alt+F4
+	// with no window focused would log the session out).
+	act2 := &fakeActuator{}
+	rep2 := &fakeReporter{}
+	src2 := &frameSource{frames: []image.Image{withoutWindow}}
+	act2.advance = src2.advance
+	r2 := NewRunner(RunnerDeps{Space: s, TaskID: "t-close-fm2", Request: "close the file manager", Reporter: rep2, Actuator: act2, NoSentinel: true,
+		Capture: src2.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	if err := r2.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rep2.status != executionengine.StatusBroken {
+		t.Fatalf("status = %s (%s)", rep2.status, rep2.detail)
+	}
+	if len(act2.clicks)+len(act2.keys)+len(act2.doubleClick)+len(act2.rightClicks) != 0 {
+		t.Fatalf("acted without a window: %+v", act2)
+	}
+	if !strings.Contains(rep2.detail, "no window of the file manager on screen") {
+		t.Fatalf("detail = %q", rep2.detail)
 	}
 }
