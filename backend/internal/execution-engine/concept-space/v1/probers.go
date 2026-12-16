@@ -1352,6 +1352,16 @@ func (headerProber) Needs() []string { return []string{"desktop.window"} }
 
 func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	r := scope.Rect.Clamp(obs.W, obs.H)
+	if s := scope.Space; s != nil {
+		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
+	}
+	// A panel is a band at the screen's edge, not a window's header: when
+	// the "header" is a panel, the thing is no window.
+	for _, pn := range obs.Evidence("desktop.panel") {
+		if pn.Rect.Intersection(r).Area()*10 >= r.Area()*7 && pn.Rect.W() >= obs.W/2 {
+			return nil, nil
+		}
+	}
 	if r.W() < 80 || r.H() < 50 {
 		return nil, nil
 	}
@@ -2113,8 +2123,13 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			continue
 		}
 		density := float64(c.Area) / float64(max(1, (c.Rect.X1-c.Rect.X0)*(c.Rect.Y1-c.Rect.Y0)))
-		// Panels and docks are strips at the screen's edges, not windows.
+		// Panels and docks are strips at the screen's edges, not windows —
+		// nor is the band of desktop just under a panel that differs from
+		// the remembered color.
 		if r.H() <= 80 || r.W() <= 120 {
+			continue
+		}
+		if r.Y0 <= 2 && r.H() < obs.H/4 && r.W() >= obs.W*6/10 {
 			continue
 		}
 		strip := false

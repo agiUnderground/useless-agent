@@ -510,6 +510,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			if time.Now().After(deadline) {
 				break
 			}
+			// A menu an earlier way opened is closed before a way that does
+			// not use it: left open, it covers what the next way produces.
+			if pi > 0 && r.onScreen(CMenu) && !r.s.graph.IsA(plan.Target, CMenu) && plan.Target != "desktop.menu-entry" {
+				r.closeAfter(ctx, Plan{Target: CMenu})
+			}
 			cmds := r.commandsFor(res, plan)
 			if plan.Primitive == "act.run" && len(cmds) == 0 {
 				r.event("plan", res.ConceptID, "", fmt.Sprintf("way %s skipped: no command is known for it", r.describePlan(plan)))
@@ -1820,7 +1825,12 @@ func (r *Runner) looksLikeMenu(ev *Evaluator, rect Rect) bool {
 		if !m.Identified {
 			continue
 		}
-		if m.Rect.IoU(rect) >= 0.4 || m.Rect.ContainmentOf(rect) >= 0.7 || rect.ContainmentOf(m.Rect) >= 0.7 {
+		// The thing must BE the menu, not merely hold a menu-shaped part
+		// (a window's list of settings rows looks like a menu's lines).
+		if m.Rect.IoU(rect) >= 0.5 || m.Rect.ContainmentOf(rect) >= 0.7 {
+			return true
+		}
+		if rect.ContainmentOf(m.Rect) >= 0.7 && rect.Area() <= m.Rect.Area()*5/4 {
 			return true
 		}
 	}
