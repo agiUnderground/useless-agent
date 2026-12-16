@@ -524,9 +524,9 @@ func DisposableCreateHandler(w http.ResponseWriter, r *http.Request) {
 	image := ""
 	switch strings.ToLower(strings.TrimSpace(body.Desktop)) {
 	case "kde", "plasma", "kde plasma":
-		image = os.Getenv("DISPOSABLE_KDE_IMAGE")
+		image = os.Getenv("KDE_IMAGE_TAG")
 		if image == "" {
-			image = "useless-agent-backend-kde:latest"
+			image = "useless-agent-backend-kde:latest" // built by the controller on demand
 		}
 	}
 

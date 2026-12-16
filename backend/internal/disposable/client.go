@@ -56,7 +56,7 @@ func FromEnv() *Client {
 		baseURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("CONTROLLER_URL")), "/"),
 		token:     strings.TrimSpace(os.Getenv("CONTROLLER_TOKEN")),
 		tokenFile: strings.TrimSpace(os.Getenv("CONTROLLER_TOKEN_FILE")),
-		http:      &http.Client{Timeout: 60 * time.Second},
+		http:      &http.Client{Timeout: 30 * time.Minute}, // creating a container may build the desktop image first (minutes)
 	}
 }
 
