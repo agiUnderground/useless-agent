@@ -212,6 +212,7 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 			}
 		}
 		targets = uniq
+		r.recogRef = obs // each thing's controls are looked for on the frame it was found on
 		// The frontmost (largest, most recent) first.
 		for _, t := range targets {
 			if ctx.Err() != nil {
@@ -227,17 +228,12 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 			ways := r.s.Plans(goal, t.ConceptID)
 			done := false
 			for _, way := range ways {
-				if way.Primitive == "act.key" && len(ways) > 1 && t.ConceptID == CWindow && way.Params["key"] == "alt+f4" {
-					// Alt+F4 goes to whatever has focus: only for the front window.
-					front := true
-					for _, o := range targets {
-						if o != t && o.Rect.Area() > t.Rect.Area() && o.Rect.ContainsRect(t.Rect) {
-							front = false
-						}
-					}
-					if !front {
-						continue
-					}
+				// Keys go to whatever has focus: with several things open, a
+				// key meant for one closes another — or, with nothing focused,
+				// reaches the session itself (Alt+F4 on a bare desktop asks to
+				// log out). Only each thing's own controls are used here.
+				if way.Primitive == "act.key" {
+					continue
 				}
 				r.plan = way
 				ok, att := r.actAndVerify(ctx, &Resolution{ConceptID: t.ConceptID, ConceptName: t.ConceptName, ActionID: goal, ActionName: shortName(goal), ActOn: t.ConceptID, Params: map[string]any{}}, way, t, 0)

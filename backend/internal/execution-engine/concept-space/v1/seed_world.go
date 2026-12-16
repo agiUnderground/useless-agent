@@ -763,6 +763,11 @@ func seedTheWorld(g *Graph) {
 	e("desktop", "act.close-all", RelAffords, 0.9, nil)
 	e("program", "act.close-all", RelAffords, 0.7, nil)
 	e("act.close-all", "desktop.window", RelExpect, 0.9, map[string]any{"after": []string{"act.close-all"}, "gone": true, "minMs": 100, "maxMs": 6000})
+	// A dialog is closed by its Cancel button; the session's own logout
+	// dialog too — the engine never logs out, restarts or shuts down by way
+	// of a key that reached the desktop.
+	e("act.close", "act.click", RelMeans, 0.85, map[string]any{"scope": "desktop.dialog", "target": "desktop.entry.cancel", "note": "dialogs are closed by their Cancel button"})
+	e("desktop.entry.cancel", "act.close", RelCauses, 0.9, nil)
 	e("act.close-others", "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.close-others"}, "gone": true, "minMs": 100, "maxMs": 4000})
 	e("act.minimize-all", "desktop.window", RelExpect, 0.8, map[string]any{"after": []string{"act.minimize-all"}, "gone": true, "minMs": 100, "maxMs": 3000})
 	e("act.minimize-all", "act.show-desktop", RelIs, 0.9, nil)
