@@ -1009,6 +1009,7 @@
 .execution-engine .execution-meta-row .execution-popout-btn {
   order: 10;
   margin-left: auto;
+  margin-right: 30px; /* the panel's gutter: its right padding is 0 for scrollbars */
   flex: none;
   display: inline-flex;
   align-items: center;
