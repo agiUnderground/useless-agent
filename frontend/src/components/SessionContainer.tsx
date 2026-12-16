@@ -80,6 +80,7 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
   // session's own pointer — its position goes out as it moves, a click or a
   // right-click goes where it happens.
   const [cursorControl, setCursorControl] = useState(false);
+  const [cursorUnsupported, setCursorUnsupported] = useState(false);
   const cursorLastSend = useRef(0);
   const cursorPending = useRef<{ x: number; y: number } | null>(null);
 
@@ -96,7 +97,11 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
   const sendCursorPosition = useCallback(
     (x: number, y: number) => {
       fetch(CONFIG.getHttpUrl(session.ip, `mouse-move?x=${x}&y=${y}`))
-        .then((r) => r.text())
+        .then((r) => {
+          // A session server from an older image has no absolute move.
+          if (r.status === 404) setCursorUnsupported(true);
+          return r.text();
+        })
         .catch(() => undefined);
     },
     [session.ip],
@@ -496,9 +501,11 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
           type="button"
           className={`cursor-btn ${cursorControl ? 'active' : ''}`}
           title={
-            cursorControl
-              ? 'Stop controlling the cursor in this session'
-              : 'Control the cursor in this session: move over the image, click, right-click'
+            cursorUnsupported
+              ? "This session's server is an older build without cursor control — rebuild its image"
+              : cursorControl
+                ? 'Stop controlling the cursor in this session'
+                : 'Control the cursor in this session: move over the image, click, right-click'
           }
           aria-pressed={cursorControl}
           onClick={() => setCursorControl((v) => !v)}
