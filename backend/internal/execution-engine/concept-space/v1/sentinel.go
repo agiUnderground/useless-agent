@@ -203,6 +203,8 @@ func (sent *Sentinel) tick(ctx context.Context) time.Duration {
 	for _, fn := range subs {
 		fn(report)
 	}
+	// Learning from the user's demonstration, if one is pending.
+	sent.space.CheckDemonstration(context.Background(), obs)
 	_ = t0
 	return next
 }

@@ -27,10 +27,12 @@ type Prototype struct {
 	Misses    int       `json:"misses"`
 }
 
-// sampleGrid averages the luminance of a rect into a w×h grid of cells.
+// sampleGrid averages the color of a rect into a w×h grid of cells, three
+// channels per cell (red, green, blue), so a blue icon and a dark icon of
+// the same shape are different patterns.
 func (px *Pixels) sampleGrid(r Rect, w, h int) []float32 {
 	r = r.Clamp(px.obs.W, px.obs.H)
-	out := make([]float32, w*h)
+	out := make([]float32, w*h*3)
 	if r.Area() == 0 {
 		return out
 	}
@@ -40,17 +42,23 @@ func (px *Pixels) sampleGrid(r Rect, w, h int) []float32 {
 		for cx := 0; cx < w; cx++ {
 			x0 := r.X0 + cx*r.W()/w
 			x1 := r.X0 + (cx+1)*r.W()/w
-			sum, n := 0, 0
+			var sumR, sumG, sumB float64
+			n := 0
 			for y := y0; y < y1; y++ {
 				for x := x0; x < x1; x++ {
 					c := px.At(x, y)
-					sum += int(c.R) + int(c.G) + int(c.B)
+					sumR += float64(c.R)
+					sumG += float64(c.G)
+					sumB += float64(c.B)
 					n++
 				}
 			}
-			if n > 0 {
-				out[cy*w+cx] = float32(sum) / float32(n*3)
+			if n == 0 {
+				continue
 			}
+			out[(cy*w+cx)*3] = float32(sumR / float64(n) / 255)
+			out[(cy*w+cx)*3+1] = float32(sumG / float64(n) / 255)
+			out[(cy*w+cx)*3+2] = float32(sumB / float64(n) / 255)
 		}
 	}
 	return out
@@ -93,7 +101,7 @@ func sqrt(v float64) float64 {
 // ncc is the normalized cross-correlation of two vectors.
 func ncc(a, b []float32) float64 {
 	if len(a) != len(b) || len(a) == 0 {
-		return 0
+		return 0 // includes prototypes stored in an older format
 	}
 	var ma, mb float64
 	for i := range a {
@@ -184,7 +192,12 @@ func (p prototypeProber) Probe(ctx context.Context, obs *Observation, px *Pixels
 	// The extent a prober finds may differ a little from the extent an
 	// example was taught with (a window's body without its header), so a
 	// few nearby extents are tried and the best match wins.
+	// Both extents an anchor offers are tried: the extent its prober found
+	// and the content extent inside it (an item vs the icon inside it).
 	variants := []Rect{rect}
+	if scope.Rect.Area() > 0 && scope.Rect != rect {
+		variants = append(variants, scope.Rect)
+	}
 	if scope.Anchor != nil && scope.Anchor.ConceptID == "desktop.window" {
 		variants = append(variants,
 			Rect{X0: rect.X0, Y0: max(0, rect.Y0-30), X1: rect.X1, Y1: rect.Y1},

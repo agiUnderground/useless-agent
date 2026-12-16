@@ -194,6 +194,20 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
     setTeachMessage(null);
   }, [sessionId, sessionIp]);
 
+  // After a task failed because nothing on screen was known to be its
+  // target, teaching that target is the next step: preselect it and say so.
+  const unknownRepresentative = useMemo(() => {
+    const t = snapshot?.task;
+    if (!t || t.outcome !== 'broken' || !t.target?.conceptId) return false;
+    return /known to be the|open it once yourself/i.test(t.summary ?? '');
+  }, [snapshot?.task]);
+  useEffect(() => {
+    if (unknownRepresentative && snapshot?.task?.target?.conceptId) {
+      setTeachConcept(snapshot.task.target.conceptId);
+      setTeachMessage(null);
+    }
+  }, [unknownRepresentative, snapshot?.task?.target?.conceptId]);
+
   // Concepts that can be taught: the things a request can be about.
   const teachable = useMemo(() => {
     const fromGraph = (graph?.nodes ?? []).filter(n => n.taskable).map(n => ({ id: n.id, name: n.name }));
@@ -371,6 +385,11 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
               <div className="cs-muted">Send a task with the Concept space engine selected, e.g. “open applications menu”. The request is tokenized locally into an object concept and a goal (action); no LLM is needed.</div>
             )}
             {task && task.outcome && <div className={`cs-outcome ${STATUS_CLASS[task.outcome] ?? ''}`}>{task.outcome}: {task.summary}</div>}
+            {unknownRepresentative && (
+              <div className="cs-teach-cta">
+                Nothing on screen is known to be the <b>{task?.target?.conceptName}</b> yet. Either drag a box around it on the observation below (“this is a → {task?.target?.conceptName}” is preselected), or open it once yourself — the engine is watching for two minutes and will learn which one it is.
+              </div>
+            )}
             {task?.attempts && task.attempts.length > 0 && (
               <div className="cs-attempts">
                 <div className="cs-label">attempts (successful and failed branches are kept)</div>

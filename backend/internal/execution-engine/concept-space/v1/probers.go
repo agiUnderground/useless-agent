@@ -123,7 +123,9 @@ func (px *Pixels) stripProfileTol(r Rect, tol int) *stripProfile {
 				content++
 			}
 		}
-		if content >= sp.Cols*8/10 {
+		// A border line spans the whole strip; a large icon filling most of a
+		// narrow item does not count as one.
+		if content >= sp.Cols*95/100 && sp.Cols >= 8 {
 			sp.Line[y] = true
 		}
 	}
@@ -1475,8 +1477,49 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		if r.W() < 200 || r.H() < 120 || r.Area() > obs.W*obs.H*7/10 {
 			continue
 		}
-		// Mostly filled: a window is a solid area, not scattered icons.
-		if float64(c.Area)*step*step < float64(r.Area())*0.6 {
+		// Mostly filled: a window is a solid area, not scattered icons. A
+		// hollow frame (a black terminal on a black desktop shows only its
+		// header and border lines) counts when its top and both sides are
+		// visible; the bottom line may share the desktop's color.
+		filled := float64(c.Area)*step*step >= float64(r.Area())*0.6
+		hollow := false
+		if !filled {
+			side := func(x0, y0, x1, y1 int) float64 {
+				hits, n := 0.0, 0.0
+				for i := 0; i < 16; i++ {
+					t := float64(i) / 15
+					x := x0 + int(t*float64(x1-x0))
+					y := y0 + int(t*float64(y1-y0))
+					n++
+					if dist(px.At(x, y), desktop) > 30 {
+						hits++
+					}
+				}
+				return hits / n
+			}
+			// The side lines sit within a grid step of the coarse edges.
+			mid := r.Y0 + r.H()/2
+			lineX := func(from, to int) int {
+				for x := from; x != to; {
+					if dist(px.At(x, mid), desktop) > 30 {
+						return x
+					}
+					if from < to {
+						x++
+					} else {
+						x--
+					}
+				}
+				return -1
+			}
+			if lx, rx := lineX(r.X0, r.X0+step+1), lineX(r.X1-1, r.X1-step-2); lx >= 0 && rx >= 0 && rx-lx >= 200 {
+				r.X0, r.X1 = max(0, lx-1), min(obs.W, rx+2)
+			}
+			if side(r.X0, r.Y0, r.X1-2, r.Y0) >= 0.7 && side(r.X0, r.Y0, r.X0, r.Y1-1) >= 0.7 && side(r.X1-2, r.Y0, r.X1-2, r.Y1-1) >= 0.7 {
+				hollow = true
+			}
+		}
+		if !filled && !hollow {
 			continue
 		}
 		if checked >= 6 {
@@ -1485,15 +1528,18 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		checked++
 		inner := Rect{X0: r.X0 + 6, Y0: r.Y0 + 6, X1: r.X1 - 6, Y1: r.Y1 - 6}
 		_, lines := px.TextLines(inner, 3)
-		if len(lines) < 2 {
+		if len(lines) < 2 && !hollow {
 			continue
 		}
-		// Refine the frame: where the foreground ends on each side.
-		if refined := px.RefineForeground(inner.Pad(6), desktop, step); !refined.Empty() {
-			r = refined
+		// Refine the frame: where the foreground ends on each side (a hollow
+		// frame's body is background, so its coarse extent is kept).
+		if !hollow {
+			if refined := px.RefineForeground(inner.Pad(6), desktop, step); !refined.Empty() {
+				r = refined
+			}
 		}
 		out = append(out, &Evidence{ConceptID: "desktop.window", ProberID: p.ID(), Conf: 0.55, Rect: r, At: time.Now(),
-			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "source": "framed region", "lines": len(lines), "color": hexColor(desktop)}})
+			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "source": "framed region", "hollow": hollow, "lines": len(lines), "color": hexColor(desktop)}})
 	}
 	return out, nil
 }

@@ -51,8 +51,10 @@ type Space struct {
 	frameSeq int64
 	sentinel *Sentinel
 
-	current  *Episode
-	episodes []EpisodeRecord
+	current    *Episode
+	episodes   []EpisodeRecord
+	demo       *Demonstration
+	cursorFunc func() (image.Point, bool)
 }
 
 var defaultSpace struct {

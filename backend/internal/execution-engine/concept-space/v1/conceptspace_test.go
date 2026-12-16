@@ -1216,3 +1216,98 @@ func TestCloseProgramThroughItsWindowNotItsIcon(t *testing.T) {
 		t.Fatalf("detail = %q", rep2.detail)
 	}
 }
+
+func TestPropertyRequests(t *testing.T) {
+	g := SeedGraph()
+	cases := []struct {
+		text, concept, action, property, value string
+	}{
+		{"change background to orange", "background", "act.set", "color", "color.orange"},
+		{"set the wallpaper to blue", "desktop.wallpaper", "act.set", "color", "color.blue"},
+		{"make the background black", "background", "act.set", "color", "color.black"},
+		{"change the desktop background to red", "desktop.wallpaper", "act.set", "color", "color.red"},
+	}
+	for _, c := range cases {
+		res := ResolveLocal(g, c.text)
+		if res == nil || res.ConceptID != c.concept || res.ActionID != c.action || res.Params["property"] != c.property || res.Params["value"] != c.value {
+			t.Errorf("%q → %+v, want %s/%s %s=%s", c.text, res, c.concept, c.action, c.property, c.value)
+		}
+	}
+	// A property request is understood even when no way to satisfy it exists yet.
+	s := newTestSpace(t)
+	rep := &fakeReporter{}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-bg", Request: "change background to orange", Reporter: rep, Actuator: &fakeActuator{}, NoSentinel: true,
+		Capture: func(ctx context.Context) (image.Image, error) { return newSynthScreen(1920, 1080).img, nil }})
+	_ = r.Run(context.Background())
+	if rep.status != executionengine.StatusBroken || !strings.Contains(rep.detail, "understood") || !strings.Contains(rep.detail, "no way to set a property") {
+		t.Fatalf("status = %s (%s)", rep.status, rep.detail)
+	}
+}
+
+func TestLearnsFromDemonstration(t *testing.T) {
+	s := newTestSpace(t)
+	// A desktop with two launchers and nothing known about the terminal.
+	withDock := func(open bool) image.Image {
+		img := newSynthScreen(1920, 1080).img
+		fill(img, Rect{807, 1031, 1113, 1080}, panelColor)
+		for i, x := range []int{812, 869, 922, 966, 1014, 1070} {
+			col := []color.RGBA{iconBlue, iconDark, iconBlue, green, orange, red}[i]
+			fill(img, Rect{x, 1038, x + 36, 1074}, col)
+		}
+		if open {
+			fill(img, Rect{400, 200, 1000, 700}, windowBody)
+			fill(img, Rect{400, 200, 1000, 228}, windowHeader)
+		}
+		return img
+	}
+	act := &fakeActuator{}
+	rep := &fakeReporter{}
+	img := withDock(false)
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-term", Request: "open terminal", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: func(ctx context.Context) (image.Image, error) { return img, nil }, RetryDelay: time.Millisecond})
+	_ = r.Run(context.Background())
+	if rep.status != executionengine.StatusBroken {
+		t.Fatalf("status = %s (%s)", rep.status, rep.detail)
+	}
+	if !strings.Contains(rep.detail, "open it once yourself") || len(act.clicks)+len(act.doubleClick)+len(act.keys) != 0 {
+		t.Fatalf("detail = %q actions = %+v", rep.detail, act)
+	}
+	if target, ok := s.PendingDemonstration(); !ok || target != "desktop.terminal" {
+		t.Fatalf("no demonstration pending for the terminal: %q %v", target, ok)
+	}
+
+	// The user opens the terminal: the cursor rests on its launcher and a
+	// window appears. The sentinel's frames are simulated here.
+	s.SetCursorFunc(func() (image.Point, bool) { return image.Pt(887, 1055), true })
+	before := s.NewObservation(withDock(false), "", image.Pt(887, 1055), true, 0)
+	_ = s.CheckDemonstration(context.Background(), before) // nothing new yet
+	if s.countPrototypes("desktop.terminal") != 0 {
+		t.Fatal("learned before anything happened")
+	}
+	after := s.NewObservation(withDock(true), "", image.Pt(887, 1055), true, 0)
+	if !s.CheckDemonstration(context.Background(), after) {
+		t.Fatal("the demonstration was not learned")
+	}
+	if s.countPrototypes("desktop.terminal") < 2 {
+		t.Fatalf("prototypes = %+v (launcher and window expected)", s.prototypes)
+	}
+	if _, ok := s.PendingDemonstration(); ok {
+		t.Fatal("demonstration still pending after learning")
+	}
+
+	// Now the engine opens the terminal itself: a single click on the launcher.
+	act2 := &fakeActuator{}
+	rep2 := &fakeReporter{}
+	frames := &frameSource{frames: []image.Image{withDock(false), withDock(true)}}
+	act2.advance = frames.advance
+	r2 := NewRunner(RunnerDeps{Space: s, TaskID: "t-term2", Request: "open terminal", Reporter: rep2, Actuator: act2, NoSentinel: true,
+		Capture: frames.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	_ = r2.Run(context.Background())
+	if rep2.status != executionengine.StatusCompleted {
+		t.Fatalf("status = %s (%s)", rep2.status, rep2.detail)
+	}
+	launcher := Rect{866, 1032, 910, 1080}
+	if len(act2.clicks) != 1 || !launcher.Pad(2).ContainsPoint(act2.clicks[0][0], act2.clicks[0][1]) {
+		t.Fatalf("clicks = %v (the terminal launcher must be clicked)", act2.clicks)
+	}
+}

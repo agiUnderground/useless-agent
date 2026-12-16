@@ -307,7 +307,7 @@ func seedDesktopWorld(g *Graph) {
 		{"state.pressed", "pressed", "held down by a mouse button"},
 	}
 	for _, st := range states {
-		add(st.id, st.name, st.desc, KindAbstract, hidden())
+		add(st.id, st.name, st.desc, KindAbstract, hidden(), aliases(st.name))
 		e(st.id, "state", RelIsA, 0.95, nil)
 	}
 
@@ -320,9 +320,11 @@ func seedDesktopWorld(g *Graph) {
 	add("act.double-click", "double click", "click twice quickly", KindAction, aliases("double click", "double-click"))
 	add("act.drag", "drag", "press, move and release to carry something to a new place", KindAction, aliases("drag", "drop", "reposition"))
 	add("act.scroll", "scroll", "turn the mouse wheel to see more", KindAction, aliases("scroll", "swipe"))
-	for _, id := range []string{"act.open", "act.close", "act.minimize", "act.maximize", "act.right-click", "act.double-click", "act.drag", "act.scroll"} {
+	add("act.set", "set", "put something into a state, or give it a property value (a color, a size…)", KindAction, aliases("set", "change", "make", "turn"))
+	for _, id := range []string{"act.open", "act.close", "act.minimize", "act.maximize", "act.right-click", "act.double-click", "act.drag", "act.scroll", "act.set"} {
 		e(id, "action", RelIsA, 1.0, nil)
 	}
+	e("act.set", "change", RelCauses, 0.95, nil)
 	e("act.open", "state.open", RelCauses, 0.95, nil)
 	e("act.close", "state.closed", RelCauses, 0.95, nil)
 	e("act.minimize", "state.minimized", RelCauses, 0.95, nil)
@@ -566,13 +568,21 @@ func seedDesktopWorld(g *Graph) {
 		{"color.purple", "purple", "between red and blue", "#8020c0"}, {"color.brown", "brown", "the color of wood and earth", "#805020"},
 	}
 	for _, c := range colors {
-		add(c.id, c.name, c.desc, KindColor, attr("rgb", c.rgb))
+		add(c.id, c.name, c.desc, KindColor, attr("rgb", c.rgb), aliases(c.name))
 		e(c.id, "color", RelIsA, 1.0, nil)
 	}
-	add("background", "background", "what is behind everything else on a surface", KindDesktop, hidden())
+	add("background", "background", "what is behind everything else on a surface", KindDesktop, aliases("background"), taskable())
 	e("background", "image", RelIsA, 0.9, nil)
 	e("desktop", "background", RelIsA, 0.95, nil)
-	add("desktop.wallpaper", "wallpaper", "the picture shown as the background of the desktop", KindDesktop, hidden())
+	// The background can be given a color; changing it is done through the
+	// desktop's settings, a way the concept space does not know yet.
+	for _, c := range []struct {
+		to string
+		p  float64
+	}{{"color.black", 0.5}, {"color.blue", 0.2}, {"color.orange", 0.05}} {
+		e("background", c.to, RelHasColor, c.p, map[string]any{"optional": true, "settable": true})
+	}
+	add("desktop.wallpaper", "wallpaper", "the picture shown as the background of the desktop", KindDesktop, aliases("wallpaper", "desktop background"), taskable())
 	e("desktop.wallpaper", "image", RelIsA, 1.0, nil)
 	e("desktop.wallpaper", "background", RelIsA, 0.9, nil)
 	e("desktop", "desktop.wallpaper", RelHasPart, 0.6, map[string]any{"optional": true})

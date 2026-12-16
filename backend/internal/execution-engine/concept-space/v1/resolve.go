@@ -338,6 +338,35 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			params["mods"] = mods
 		}
 	}
+	// A property request ("change the background to orange"): the value is
+	// a property concept named in the request (a color, a state); the
+	// property is its kind in the graph (color, state).
+	if actionID == "act.set" {
+		var valueID, property string
+		for _, c := range g.Concepts() {
+			if c.IsObject() || c.Kind == KindAction {
+				continue
+			}
+			for _, alias := range c.Aliases {
+				if phrase := Tokenize(alias); len(phrase) > 0 {
+					if _, ok := containsPhrase(tokens, phrase); ok && len(phrase) > len(Tokenize(valueID)) {
+						valueID = c.ID
+					}
+				}
+			}
+		}
+		if valueID != "" {
+			property = strings.TrimPrefix(valueID, "color.")
+			if i := strings.Index(valueID, "."); i >= 0 {
+				property = valueID[:i]
+			} else {
+				property = "state"
+			}
+			params["property"] = property
+			params["value"] = valueID
+		}
+	}
+
 	// Text to type: the quoted phrase, or the words that are neither object
 	// nor action nor key.
 	var leftovers []string
@@ -360,6 +389,11 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 
 	// No object: the whole display is what the action is about. Typing into
 	// nothing in particular without a quoted text is not a task.
+	if target == nil && actionID == "act.set" {
+		if c, ok := g.Get("desktop"); ok { // "make it orange": the desktop is what is on screen
+			target = c
+		}
+	}
 	if target == nil {
 		if actionID == "" && key == "" {
 			return nil
@@ -398,11 +432,16 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	// Something that cannot be acted on by itself is reached through what
 	// provides it: its kind, or the program that shows it ("open my files"
 	// → the file manager shows files).
-	if !target.Taskable || (actionID != "" && !affords(g, target.ID, actionID) && !IsPrimitive(actionID)) || (actionID != "" && IsPrimitive(actionID) && !affords(g, target.ID, actionID) && !affords(g, target.ID, "act.click") && !affords(g, target.ID, "act.open") && actionID != "act.click") {
+	// Something that cannot be acted on by itself is reached through what
+	// provides it ("open my files" → the file manager shows files) or, when
+	// nothing provides it, through the nearest kind that can be acted on.
+	// A named, actionable concept is kept as named even when no way for the
+	// goal is known yet ("set the wallpaper to blue" stays the wallpaper).
+	if !target.Taskable || (actionID != "" && actionID != "act.set" && !affords(g, target.ID, actionID) && providerOf(g, target, actionID) != nil) {
 		if provider := providerOf(g, target, actionID); provider != nil {
 			reason = fmt.Sprintf("%s is provided by %s", target.Name, provider.Name)
 			target = provider
-		} else {
+		} else if !target.Taskable {
 			for _, cid := range g.Ancestors(target.ID) {
 				if c, ok := g.Get(cid); ok && c.Taskable {
 					reason = fmt.Sprintf("%s is a kind of %s", target.Name, c.Name)

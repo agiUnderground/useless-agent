@@ -34,7 +34,7 @@ func (Engine) Info() executionengine.Info {
 
 // Run executes a task on the concept space.
 func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies) error {
-	if deps == nil || deps.Reporter == nil {
+	if deps == nil || deps.Reporter == nil || deps.Session == nil {
 		return fmt.Errorf("execution engine dependencies are incomplete: Reporter is required")
 	}
 	if task == nil {
@@ -44,6 +44,7 @@ func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executi
 	if err != nil {
 		return fmt.Errorf("open concept space: %w", err)
 	}
+	s.SetCursorFunc(func() (image.Point, bool) { x, y := deps.Session.CursorPosition(); return image.Pt(x, y), true })
 	r := NewRunner(RunnerDeps{
 		Space:    s,
 		TaskID:   task.ID,
@@ -188,17 +189,18 @@ type RunnerDeps struct {
 
 // Runner drives one episode: resolve, observe, recognize, act, verify, learn.
 type Runner struct {
-	deps       RunnerDeps
-	s          *Space
-	ep         *Episode
-	seq        int
-	lastEmit   time.Time
-	failed     []Rect       // instances that already failed (skipped by later attempts)
-	recogRef   *Observation // frame the recognition of the current attempt used
-	rep        *Instance    // representative instance (icon/launcher) the current way acts on
-	bestChain  []*ChainItem
-	bestPost   float64
-	bestReason string
+	deps        RunnerDeps
+	s           *Space
+	ep          *Episode
+	seq         int
+	lastEmit    time.Time
+	failed      []Rect       // instances that already failed (skipped by later attempts)
+	recogRef    *Observation // frame the recognition of the current attempt used
+	rep         *Instance    // representative instance (icon/launcher) the current way acts on
+	lastLightAt time.Time    // capture time of the last frame used by a light observation
+	bestChain   []*ChainItem
+	bestPost    float64
+	bestReason  string
 }
 
 // NewRunner creates a runner for one task.
@@ -267,6 +269,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	plans := r.s.Plans(res.ActionID, actOn)
 	ep.Plans = plans
 	if len(plans) == 0 {
+		if res.ActionID == "act.set" {
+			if v, ok := res.Params["value"].(string); ok {
+				if c, _ := r.s.graph.Get(v); ok {
+					return r.fail(ctx, fmt.Sprintf("the request is understood — give the %s the %s %s — but the concept space knows no way to set a property yet (it would be done through the desktop's settings; teach that sequence when skills can be learned)", res.ConceptName, res.Params["property"], c.Name))
+				}
+			}
+		}
 		return r.fail(ctx, fmt.Sprintf("the concept space knows no way to %s", goal))
 	}
 	for i, p := range plans {
@@ -434,7 +443,10 @@ func (r *Runner) recognizeRepresentative(ctx context.Context, res *Resolution, p
 		if obs == nil {
 			return nil, nil
 		}
-		for _, pair := range r.s.Representatives(ctx, obs, res.ConceptID, plan.Target) {
+		pairs := r.s.Representatives(ctx, obs, res.ConceptID, plan.Target)
+		// The representative whose pattern matched best is tried first.
+		sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].Target.Anchor.Conf > pairs[j].Target.Anchor.Conf })
+		for _, pair := range pairs {
 			if r.wasFailed(pair.Target.Rect) {
 				continue
 			}
@@ -457,26 +469,63 @@ func (r *Runner) recognizeRepresentative(ctx context.Context, res *Resolution, p
 
 // unknownRepresentative explains, without guessing, why a representative
 // way could not be used: which representatives were seen and that none is
-// known to be the target.
+// known to be the target. It also asks the user to show it once: while the
+// request is pending the engine learns which representative is the target
+// from the user's own action.
 func (r *Runner) unknownRepresentative(ctx context.Context, res *Resolution, plan Plan) []string {
+	if !r.s.hasPrototypeProber(res.ConceptID) {
+		return []string{fmt.Sprintf("no %s on screen to act on", res.ConceptName)}
+	}
 	repName := plan.Target
 	if c, ok := r.s.graph.Get(plan.Target); ok {
 		repName = c.Name
 	}
-	if !r.hasPrototypeProber(res.ConceptID) {
-		return []string{fmt.Sprintf("no %s on screen to act on", res.ConceptName)}
-	}
-	seen := 0
+	// Candidates are everything the probers proposed for the representative
+	// concept (dock items, icons), not only fully identified instances: a
+	// launcher's identification is marginal and changes under the cursor.
+	candidates := r.representativeRects(plan.Target)
+	var windows []Rect
 	for _, inst := range r.ep.OnScreen {
-		if inst.Identified && (inst.ConceptID == plan.Target || r.s.graph.IsA(inst.ConceptID, plan.Target)) {
-			seen++
+		if inst.Identified && inst.ConceptID == CWindow {
+			windows = append(windows, inst.Rect)
 		}
 	}
-	if seen == 0 {
+	if len(candidates) == 0 {
 		return []string{fmt.Sprintf("no %s on screen to act on", repName)}
 	}
-	known := r.s.countPrototypes(res.ConceptID)
-	return []string{fmt.Sprintf("%d %s(s) on screen, %d known to be the %s (teach its pixel pattern, or open it once yourself)", seen, repName, known, res.ConceptName)}
+	if _, pending := r.s.PendingDemonstration(); !pending {
+		r.s.RequestDemonstration(res.ConceptID, candidates, windows, func(text string) {
+			logf("%s", text)
+			r.event("learn", res.ConceptID, "", text)
+			r.emit(true)
+		})
+	}
+	return []string{fmt.Sprintf("none of the %d %s(s) and icons on screen is known to be the %s — teach it (drag a box around it in Settings → Execution engine) or open it once yourself now: I am watching for two minutes and will learn which one it is", len(candidates), repName, res.ConceptName)}
+}
+
+// representativeRects lists the rects probers proposed for a concept on the
+// latest frame (its own probers and those of the concepts it borrows).
+func (r *Runner) representativeRects(conceptID string) []Rect {
+	obs := r.s.LatestFrame()
+	if obs == nil {
+		return nil
+	}
+	var out []Rect
+	seen := map[Rect]bool{}
+	add := func(rc Rect) {
+		if rc.Area() > 0 && !seen[rc] {
+			seen[rc] = true
+			out = append(out, rc)
+		}
+	}
+	for _, cid := range append([]string{conceptID}, r.s.graph.AnchorConcepts(conceptID)...) {
+		for _, e := range obs.Evidence(cid) {
+			if e.Conf >= 0.3 {
+				add(e.Rect)
+			}
+		}
+	}
+	return out
 }
 
 func (r *Runner) hasPrototypeProber(conceptID string) bool { return r.s.hasPrototypeProber(conceptID) }
@@ -589,10 +638,14 @@ func (r *Runner) observe(ctx context.Context, full bool, notBefore ...time.Time)
 	var img image.Image
 	var err error
 	if !full {
-		if f := r.s.SentinelFrame(); f != nil && (len(notBefore) == 0 || f.At.After(notBefore[0])) && time.Since(f.At) < 2*time.Second {
+		// A sentinel frame is reused only if it is newer than everything
+		// seen so far in this episode: polling the same frame twice would
+		// keep showing the world before the action.
+		if f := r.s.SentinelFrame(); f != nil && (len(notBefore) == 0 || f.At.After(notBefore[0])) && f.At.After(r.lastLightAt) && time.Since(f.At) < 2*time.Second {
 			img = f.Img // the sentinel already captured the screen moments ago
 		}
 	}
+	r.lastLightAt = time.Now()
 	if img == nil {
 		if r.deps.Capture == nil {
 			return nil
@@ -663,8 +716,12 @@ func (r *Runner) evaluateSalient(obs *Observation) {
 		}
 	}
 	sort.SliceStable(onScreen, func(i, j int) bool { return onScreen[i].Posterior > onScreen[j].Posterior })
-	if len(onScreen) > 16 {
-		onScreen = onScreen[:16]
+	// The summary shows the main things on screen; text lines are capped so
+	// they never push windows and buttons out of it.
+	onScreen = capKind(onScreen, "desktop.label", 4)
+	onScreen = capKind(onScreen, "desktop.icon", 6)
+	if len(onScreen) > 24 {
+		onScreen = onScreen[:24]
 	}
 	// Environment statistics come from frames whose probers actually ran.
 	r.s.ObserveEnv(obs)
@@ -1143,7 +1200,11 @@ func (r *Runner) verify(ctx context.Context, exps []*ExpectationState, inst *Ins
 				}
 				obs.StaticOnly = false
 				elapsed := time.Since(actStart)
-				if !still && regionChanged(obs, r.recogRef, inst.Rect) && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
+				// The concept was identified before the action (the instance was
+				// acted on) and is not identified any more: it is gone. Pixel
+				// change is not required — a window of the desktop's color
+				// barely changes the pixels when it closes.
+				if !still && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
 					e.Status = "met"
 					e.ActualMs = elapsed.Milliseconds()
 					e.Rect = inst.Rect
@@ -1649,3 +1710,19 @@ func (s *Space) ConceptDetail(conceptID string) *ConceptDetail {
 
 // fmtRect is the compact text form of a rect.
 func fmtRect(r Rect) string { return fmt.Sprintf("(%d,%d) %dx%d", r.X0, r.Y0, r.W(), r.H()) }
+
+// capKind keeps at most n instances of a concept in an on-screen summary.
+func capKind(list []*Instance, conceptID string, n int) []*Instance {
+	out := make([]*Instance, 0, len(list))
+	count := 0
+	for _, inst := range list {
+		if inst.ConceptID == conceptID {
+			count++
+			if count > n {
+				continue
+			}
+		}
+		out = append(out, inst)
+	}
+	return out
+}
