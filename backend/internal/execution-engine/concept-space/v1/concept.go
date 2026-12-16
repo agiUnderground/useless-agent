@@ -37,6 +37,7 @@ const (
 	RelHasCoordinate = "has-coordinate" // From is positioned at To
 	RelUses          = "uses"           // performing From involves To (a device part)
 	RelShows         = "shows"          // From displays or contains To (a file manager shows files)
+	RelDoneBy        = "done-by"        // From (a program to start, a property to set) is done by running the command To (Meta cmd)
 )
 
 // identificationRelations are the edges evaluated as a concept's requirement
@@ -177,6 +178,7 @@ type Concept struct {
 	Assumed       float64        `json:"assumed,omitempty"`    // >0: taken as satisfied without probing (e.g. computer exists)
 	Salient       bool           `json:"salient,omitempty"`    // evaluated on every full observation
 	Taskable      bool           `json:"taskable,omitempty"`   // can be the target of a task (resolvable by aliases)
+	Passive       bool           `json:"passive,omitempty"`    // recognized on screen, never the object of a request
 	Hidden        bool           `json:"hidden,omitempty"`     // not listed in "on screen" summaries
 	Attributes    map[string]any `json:"attributes,omitempty"` // intrinsic properties (e.g. the rgb of a color)
 }
@@ -310,6 +312,14 @@ func (g *Graph) AddEdge(from, to, relation string, p float64, meta map[string]an
 	id := from + "|" + relation + ">" + to
 	if scope, ok := meta["scope"].(string); ok && scope != "" {
 		id += "@" + scope
+	}
+	// Ways that act on different things (a launcher, a menu entry, a run
+	// dialog) are different ways.
+	if target, ok := meta["target"].(string); ok && target != "" && relation == RelMeans {
+		id += ">" + target
+	}
+	if cmd, ok := meta["cmd"].(string); ok && relation == RelDoneBy {
+		id += ":" + cmd
 	}
 	e := &Edge{ID: id, From: from, To: to, Relation: relation, P: clamp01(p), Meta: meta}
 	if relation == RelHasPart || relation == RelLocated || relation == RelHasShape {
@@ -533,7 +543,9 @@ func (c *Concept) IsObject() bool {
 	case KindAction, KindRelation, KindTime, KindEnv, KindColor:
 		return false
 	}
-	return !c.Hidden
+	// A passive concept is recognized on screen but is not what a request
+	// is about (a menu entry named "Open" is not what "open the file" means).
+	return !c.Hidden && !c.Passive
 }
 
 // ProberConcepts lists the concept ids that declare the given prober.

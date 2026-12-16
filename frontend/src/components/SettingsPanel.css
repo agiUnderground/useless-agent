@@ -1003,3 +1003,18 @@
     opacity: 0.75;
   }
 }
+
+/** Pop-out: the Execution engine tab in its own window, for a whole screen. */
+.execution-engine .execution-popout-btn {
+  margin-left: auto;
+  font-size: 10px !important;
+  letter-spacing: 0.4px;
+  padding: 2px 8px !important;
+  border-radius: 4px;
+  opacity: 0.75;
+  transition: opacity 0.15s ease;
+  white-space: nowrap;
+}
+.execution-engine .execution-popout-btn:hover {
+  opacity: 1;
+}

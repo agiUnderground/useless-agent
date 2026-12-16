@@ -33,8 +33,8 @@ require (
 	github.com/vcaesar/tt v0.40.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
-	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	modernc.org/libc v1.83.2 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
@@ -48,6 +48,7 @@ require (
 	github.com/otiai10/gosseract/v2 v2.4.1
 	github.com/trustsight-io/deepseek-go v0.1.1
 	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.49.0
 	internal/vision v1.0.0
 	modernc.org/sqlite v1.64.0
 	useless-agent/pkg/x11 v1.0.0

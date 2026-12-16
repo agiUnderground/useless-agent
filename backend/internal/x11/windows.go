@@ -9,6 +9,7 @@ import (
 
 	"github.com/BurntSushi/xgb"
 	"github.com/BurntSushi/xgb/xproto"
+	"useless-agent/internal/xconn"
 )
 
 // X11WindowInfo represents comprehensive window information from X11
@@ -79,12 +80,11 @@ func GetX11WindowsWithDisplay(display string) (string, error) {
 		}
 	}
 
-	// Connect to X11 server
-	conn, err := xgb.NewConn()
+	// Connect to X11 server (one connection per display for the process)
+	conn, err := xconn.Shared(display)
 	if err != nil {
 		return "", fmt.Errorf("failed to connect to X11 server: %w", err)
 	}
-	defer conn.Close()
 
 	setup := xproto.Setup(conn)
 	screen := setup.DefaultScreen(conn)

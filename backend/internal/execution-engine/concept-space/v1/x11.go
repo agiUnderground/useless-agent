@@ -8,6 +8,7 @@ import (
 
 	"github.com/BurntSushi/xgb"
 	"github.com/BurntSushi/xgb/xproto"
+	"useless-agent/internal/xconn"
 )
 
 // x11Window is the compact description of a mapped X11 window used by the
@@ -35,11 +36,10 @@ func X11Snapshot(display string) (string, error) {
 			return "", err
 		}
 	}
-	conn, err := xgb.NewConn()
+	conn, err := xconn.Shared(display)
 	if err != nil {
-		return "", fmt.Errorf("x11 connect: %w", err)
+		return "", err
 	}
-	defer conn.Close()
 	setup := xproto.Setup(conn)
 	screen := setup.DefaultScreen(conn)
 	tree, err := xproto.QueryTree(conn, screen.Root).Reply()

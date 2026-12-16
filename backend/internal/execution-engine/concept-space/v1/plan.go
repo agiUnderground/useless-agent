@@ -3,13 +3,14 @@ package conceptspace
 import (
 	"context"
 	"sort"
+	"strings"
 )
 
 // primitives are the actions the engine can perform directly; every other
 // action is a goal reached through `means` edges of the concept graph.
 var primitives = map[string]bool{
 	"act.click": true, "act.double-click": true, "act.right-click": true, "act.key": true,
-	"act.type": true, "act.move": true, "act.scroll": true, "act.drag": true, "act.wait": true,
+	"act.type": true, "act.move": true, "act.scroll": true, "act.drag": true, "act.wait": true, "act.run": true,
 }
 
 // IsPrimitive reports whether an action can be performed directly.
@@ -27,6 +28,8 @@ type Plan struct {
 	Scope     string         `json:"scope,omitempty"`    // kind of target this way is for ("" = any)
 	Target    string         `json:"target,omitempty"`   // the way acts on an instance of this concept that represents the target
 	Command   bool           `json:"command,omitempty"`  // the way needs a command text (knowledge about the environment)
+	Part      bool           `json:"part,omitempty"`     // the target of the way is a part of the thing acted on (its close button)
+	EdgeID    string         `json:"edgeId,omitempty"`   // the graph edge this way comes from (what outcomes teach)
 }
 
 // scopeMatches reports whether a way written for a scope applies to a
@@ -34,6 +37,39 @@ type Plan struct {
 // window, so what can be done to a window can be done to the program).
 func (s *Space) scopeMatches(target, scope string) bool {
 	return scope == "" || s.graph.IsA(target, scope) || s.graph.HasPartTo(target, scope)
+}
+
+// partOf reports whether a concept is a part (directly, or through the
+// parts of its parts: a window's header's close button) of a target, or a
+// kind of it.
+func (s *Space) partOf(whole, part string) bool {
+	if s.graph.IsA(whole, part) {
+		return true
+	}
+	// A subkind named under its kind (the close button under the window
+	// button) is the part; a menu entry is a label, but not thereby a part
+	// of every window that has a label.
+	isKind := func(id string) bool { return id == part || strings.HasPrefix(part, id+".") }
+	frontier := []string{whole}
+	seen := map[string]bool{whole: true}
+	for depth := 0; depth < 4 && len(frontier) > 0; depth++ {
+		var next []string
+		for _, id := range frontier {
+			for _, cid := range s.graph.Lineage(id) {
+				for _, e := range s.graph.Out(cid, RelHasPart) {
+					if isKind(e.To) {
+						return true
+					}
+					if !seen[e.To] {
+						seen[e.To] = true
+						next = append(next, e.To)
+					}
+				}
+			}
+		}
+		frontier = next
+	}
+	return false
 }
 
 // Representatives returns the identified instances of the target concept
@@ -77,9 +113,6 @@ func (s *Space) Representatives(ctx context.Context, obs *Observation, target, r
 // probability. A primitive goal is its own single plan. Nothing here is
 // specific to a concept: it all comes from `means` edges of the graph.
 func (s *Space) Plans(goal, target string) []Plan {
-	if primitives[goal] {
-		return []Plan{{Goal: goal, Primitive: goal, P: 1}}
-	}
 	var plans []Plan
 	for _, e := range s.graph.Out(goal, RelMeans) {
 		if !primitives[e.To] {
@@ -97,8 +130,10 @@ func (s *Space) Plans(goal, target string) []Plan {
 		}
 		cmd, _ := params["command"].(bool)
 		delete(params, "command")
+		tgt := e.MetaString("target")
 		plans = append(plans, Plan{Goal: goal, Primitive: e.To, Params: params, P: round(s.EdgeProb(e), 3),
-			Note: e.MetaString("note"), Requires: e.MetaString("requires"), Scope: scope, Target: e.MetaString("target"), Command: cmd})
+			Note: e.MetaString("note"), Requires: e.MetaString("requires"), Scope: scope, Target: tgt, Command: cmd, EdgeID: e.ID,
+			Part: tgt != "" && s.partOf(target, tgt)})
 	}
 	sort.SliceStable(plans, func(i, j int) bool {
 		if (plans[i].Scope != "") != (plans[j].Scope != "") {
@@ -106,6 +141,13 @@ func (s *Space) Plans(goal, target string) []Plan {
 		}
 		return plans[i].P > plans[j].P
 	})
+	if len(plans) > 0 {
+		return plans
+	}
+	// A primitive goal is its own single plan (the cursor's move, a click).
+	if primitives[goal] {
+		return []Plan{{Goal: goal, Primitive: goal, P: 1}}
+	}
 	return plans
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"net/http"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -33,12 +34,27 @@ func ConceptSpaceStateHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"snapshot": s.Snapshot(nil),
 		"episodes": s.RecentEpisodes(30),
 		"probers":  s.Registry().List(),
 		"concepts": s.Graph().Concepts(),
+		"memory": map[string]interface{}{
+			"heapAllocMB": ms.HeapAlloc / 1048576, "heapSysMB": ms.HeapSys / 1048576, "sysMB": ms.Sys / 1048576,
+			"objects": ms.HeapObjects, "goroutines": runtime.NumGoroutine(), "framesKept": s.FramesKept(),
+		},
 	})
+}
+
+// ConceptSpaceGoroutinesHandler handles GET /concept-space/goroutines: a
+// stack dump of every goroutine, for finding leaks.
+func ConceptSpaceGoroutinesHandler(w http.ResponseWriter, r *http.Request) {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(buf[:n])
 }
 
 // ConceptSpaceFrameHandler handles GET /concept-space/frame?id=N: a JPEG of
@@ -116,7 +132,6 @@ func ConceptSpaceObserveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	s.SetCursorFunc(conceptspace.HostCursor)
 	s.StartSentinel(conceptspace.HostCapture, conceptspace.DefaultSentinelConfig())
 	rn := conceptspace.NewRunner(conceptspace.RunnerDeps{
 		Space: s, Capture: conceptspace.HostCapture, Cursor: conceptspace.HostCursor, Windows: conceptspace.HostWindows,

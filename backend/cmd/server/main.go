@@ -80,6 +80,7 @@ func main() {
 	mux.HandleFunc("/execution-state", httpHandlers.ExecutionStateHandler)
 	mux.HandleFunc("/concept-space/state", httpHandlers.ConceptSpaceStateHandler)
 	mux.HandleFunc("/concept-space/frame", httpHandlers.ConceptSpaceFrameHandler)
+	mux.HandleFunc("/concept-space/goroutines", httpHandlers.ConceptSpaceGoroutinesHandler)
 	mux.HandleFunc("/concept-space/graph", httpHandlers.ConceptSpaceGraphHandler)
 	mux.HandleFunc("/concept-space/observe", httpHandlers.ConceptSpaceObserveHandler)
 	mux.HandleFunc("/concept-space/teach", httpHandlers.ConceptSpaceTeachHandler)

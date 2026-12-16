@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,15 +46,14 @@ type Space struct {
 	dirty      map[string]bool
 	statDirty  map[string]bool
 	prototypes map[string][]Prototype
+	vocab      map[string]bool
 
 	frames   []*Observation
 	frameSeq int64
 	sentinel *Sentinel
 
-	current    *Episode
-	episodes   []EpisodeRecord
-	demo       *Demonstration
-	cursorFunc func() (image.Point, bool)
+	current  *Episode
+	episodes []EpisodeRecord
 }
 
 var defaultSpace struct {
@@ -295,6 +294,35 @@ func (s *Space) Frame(id int64) *Observation {
 	return nil
 }
 
+// words is the vocabulary the letter reader knows: every word of the
+// concept names and aliases, to settle letters alike at a small size.
+func (s *Space) words() map[string]bool {
+	s.mu.RLock()
+	if s.vocab != nil {
+		s.mu.RUnlock()
+		return s.vocab
+	}
+	s.mu.RUnlock()
+	v := map[string]bool{}
+	for _, c := range s.graph.Concepts() {
+		for _, w := range Tokenize(c.Name) {
+			v[w] = true
+		}
+		for _, a := range c.Aliases {
+			for _, w := range Tokenize(a) {
+				v[w] = true
+			}
+		}
+	}
+	for _, w := range []string{"the", "of", "and", "run", "program", "open", "new", "file", "edit", "view", "go", "bookmarks", "help", "about", "quit", "exit", "settings", "preferences", "system", "tools", "window", "close", "ok", "cancel", "apply", "user", "home", "root", "desktop", "documents", "downloads", "pictures", "music", "videos", "trash"} {
+		v[w] = true
+	}
+	s.mu.Lock()
+	s.vocab = v
+	s.mu.Unlock()
+	return v
+}
+
 // ensureEvidence runs the probers able to find a concept (its own, or those
 // of the concepts that propose instances for it) until evidence exists on
 // the observation.
@@ -335,7 +363,11 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 				if err := s.ensureEvidence(ctx, obs, need, depth+1); err != nil {
 					return err
 				}
-				for _, anchor := range topEvidence(obs.Evidence(need), 6, 0.15) {
+				fanout := 6
+				if f, ok := p.(interface{ Fanout() int }); ok {
+					fanout = f.Fanout()
+				}
+				for _, anchor := range topEvidence(obs.Evidence(need), fanout, 0.15) {
 					key := p.ID() + "|" + anchor.ID
 					if obs.Ran(key) {
 						continue
@@ -428,8 +460,10 @@ func (s *Space) edgeProb(e *Edge) float64 {
 			return v
 		}
 	}
-	if l, ok := s.learned[e.ID]; ok && l.Count() > 0 {
-		return clamp01((PriorStrength*e.P + l.Successes) / (PriorStrength + l.Count()))
+	if e.Relation == RelMeans || e.Relation == RelDoneBy {
+		if l, ok := s.learned[e.ID]; ok && l.Count() > 0 {
+			return clamp01((PriorStrength*e.P + l.Successes) / (PriorStrength + l.Count()))
+		}
 	}
 	return e.P
 }
@@ -465,21 +499,10 @@ func (s *Space) Prior(c *Concept) float64 {
 // Reliability weights an edge's contribution by how reliable its probers
 // proved to be in this environment (0.5..1.5).
 func (s *Space) Reliability(e *Edge, evids []*Evidence) float64 {
-	if len(evids) == 0 {
-		return 1
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	total := 0.0
-	for _, ev := range evids {
-		l, ok := s.learned[e.ID+"@"+ev.ProberID]
-		if !ok || l.Count() < 1 {
-			total += 1
-			continue
-		}
-		total += 1 + 0.5*(2*l.Ratio()-1)*math.Min(1, l.Count()/20)
-	}
-	return clamp(total/float64(len(evids)), 0.5, 1.5)
+	// Recognition is not trained per task: what a thing looks like is the
+	// probers' business, and one failed click says nothing about whether the
+	// thing was recognized. Only ways (means) and commands learn.
+	return 1
 }
 
 // Learn records an outcome for an edge and the prober that confirmed it.
@@ -628,3 +651,48 @@ func (s *Space) SamplesDir() string { return s.config.SamplesDir }
 
 // CountPrototypes returns how many pixel patterns are known for a concept.
 func (s *Space) CountPrototypes(conceptID string) int { return s.countPrototypes(conceptID) }
+
+// FramesKept is the number of observations held in memory (for the UI and
+// diff probers).
+func (s *Space) FramesKept() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.frames)
+}
+
+// WriteTaskLog keeps everything about one task — the request, the target,
+// every plan considered, every observation, action, expectation and its
+// outcome, the recognition chains — as one JSON file under
+// <data>/concept-space/tasks/, so an execution can be replayed and every
+// decision studied later.
+func (s *Space) WriteTaskLog(ep *Episode, detail []byte) {
+	if config.GetDataDir() == "" {
+		return // no data directory (tests): nothing to keep
+	}
+	dir := filepath.Join(config.GetDataDir(), "concept-space", "tasks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		logf("task log: %v", err)
+		return
+	}
+	name := fmt.Sprintf("%s-%s.json", ep.StartedAt.UTC().Format("20060102T150405.000000000Z"), sanitizeName(ep.TaskID))
+	path := filepath.Join(dir, name)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, detail, 0o644); err != nil {
+		logf("task log: %v", err)
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+func sanitizeName(s string) string {
+	var b strings.Builder
+	for _, c := range s {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			b.WriteRune(c)
+		}
+	}
+	if b.Len() == 0 {
+		return "task"
+	}
+	return b.String()
+}

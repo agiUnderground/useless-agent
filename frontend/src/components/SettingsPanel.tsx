@@ -948,6 +948,18 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="execution-engine">
               <div className="execution-meta-row">
                 <span className="execution-meta-label">EXECUTION ENGINE</span>
+                <button
+                  className="execution-popout-btn"
+                  title="Open this tab in its own window (a whole screen for the execution details)"
+                  aria-label="Pop out the execution engine tab"
+                  onClick={() => {
+                    const host = selectedSessionIp || selectedSessionId || '';
+                    const url = `${window.location.origin}${window.location.pathname}?popout=execution-engine${host ? `&host=${encodeURIComponent(host)}` : ''}`;
+                    window.open(url, 'useless-agent-execution-engine', 'width=1500,height=1000');
+                  }}
+                >
+                  ⧉ pop out
+                </button>
                 {followLive && sortedTasks.length > 0 && <span className="execution-live-pill">● LIVE</span>}
                 {queuedCount > 0 && (
                   <span className="execution-queued-badge">{queuedCount} QUEUED</span>

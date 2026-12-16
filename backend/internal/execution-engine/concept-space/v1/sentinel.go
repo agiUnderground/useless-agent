@@ -4,6 +4,9 @@ import (
 	"context"
 	"image"
 	"log"
+	"math"
+	"runtime"
+	"sort"
 	"sync"
 	"time"
 )
@@ -30,6 +33,13 @@ type EntropyReport struct {
 	Spikes   int           `json:"spikes"`
 	Focus    string        `json:"focus,omitempty"`
 	Pixels   int           `json:"pixels"`
+	// How much the color distribution of the samples moved since the
+	// previous frame (0 = same colors everywhere, 1 = every sample changed
+	// color class): a change of tone (a background recolored, a window
+	// focused) that keeps the structure is seen by this, not by entropy.
+	ColorShift float64 `json:"colorShift"`
+	// The dominant colors of the frame among the samples, most common first.
+	Colors []ColorShare `json:"colors,omitempty"`
 }
 
 // Focus is a named watcher on a screen region probed at its own frequency.
@@ -54,6 +64,9 @@ type Sentinel struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	interval    time.Duration
+	lastMemLog  time.Time
+	lastErrLog  time.Time
+	hist        map[string][64]float64 // color distribution of the previous frame per focus
 	minInterval time.Duration
 	maxInterval time.Duration
 	cols, rows  int
@@ -91,7 +104,7 @@ func (s *Space) StartSentinel(capture func(ctx context.Context) (image.Image, er
 	if cfg.MinInterval <= 0 {
 		cfg = DefaultSentinelConfig()
 	}
-	sent := &Sentinel{space: s, capture: capture, interval: cfg.Interval, minInterval: cfg.MinInterval, maxInterval: cfg.MaxInterval,
+	sent := &Sentinel{space: s, capture: capture, hist: map[string][64]float64{}, interval: cfg.Interval, minInterval: cfg.MinInterval, maxInterval: cfg.MaxInterval,
 		cols: cfg.Cols, rows: cfg.Rows, spike: cfg.Spike, focus: map[string]*Focus{}, subs: map[int]func(EntropyReport){}, done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	sent.cancel = cancel
@@ -152,6 +165,10 @@ func (sent *Sentinel) tick(ctx context.Context) time.Duration {
 	t0 := time.Now()
 	img, err := sent.capture(ctx)
 	if err != nil || img == nil {
+		if err != nil && time.Since(sent.lastErrLog) > 5*time.Second {
+			sent.lastErrLog = time.Now()
+			logf("sentinel capture failed: %v", err)
+		}
 		return interval
 	}
 	sent.mu.Lock()
@@ -200,11 +217,21 @@ func (sent *Sentinel) tick(ctx context.Context) time.Duration {
 	latest := report
 	sent.latest = &latest
 	sent.mu.Unlock()
+	// The frame carries how much its colors moved, for whoever reuses it.
+	obs.ColorShift = report.ColorShift
+	obs.Colors = report.Colors
+	if time.Since(sent.lastMemLog) > 10*time.Second {
+		sent.lastMemLog = time.Now()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		sent.space.mu.RLock()
+		frames := len(sent.space.frames)
+		sent.space.mu.RUnlock()
+		logf("memory: heap %.0f MB in %d objects, %d goroutines, %d frames kept", float64(ms.HeapAlloc)/1e6, ms.HeapObjects, runtime.NumGoroutine(), frames)
+	}
 	for _, fn := range subs {
 		fn(report)
 	}
-	// Learning from the user's demonstration, if one is pending.
-	sent.space.CheckDemonstration(context.Background(), obs)
 	_ = t0
 	return next
 }
@@ -249,6 +276,57 @@ func (sent *Sentinel) report(obs, prev *Observation, area Rect, cols, rows int, 
 		}
 	}
 	rep.Mean = round(meanChanged(rep.Cells), 4)
+	// Color distribution of the same sparse samples (4 bits per channel):
+	// compared with the previous frame's, it tells a change of tone from a
+	// change of structure.
+	var hist [64]float64
+	samples := make([]rgb, 0, 256)
+	dominant := map[rgb]int{}
+	for gy := 0; gy < rows; gy++ {
+		for gx := 0; gx < cols; gx++ {
+			cell := Rect{X0: area.X0 + gx*cw, Y0: area.Y0 + gy*ch, X1: area.X0 + (gx+1)*cw, Y1: area.Y0 + (gy+1)*ch}
+			for sy := 0; sy < 2; sy++ {
+				for sx := 0; sx < 2; sx++ {
+					c := obs.Pix[min(obs.H-1, cell.Y0+(2*sy+1)*cell.H()/4)*obs.W+min(obs.W-1, cell.X0+(2*sx+1)*cell.W()/4)]
+					// quantized to 4 levels per channel
+					hist[(int(c.R)>>6)*16+(int(c.G)>>6)*4+(int(c.B)>>6)]++
+					samples = append(samples, c)
+					q := rgb{c.R >> 4 << 4, c.G >> 4 << 4, c.B >> 4 << 4}
+					dominant[q]++
+				}
+			}
+		}
+	}
+	total := float64(max(1, len(samples)))
+	for i := range hist {
+		hist[i] /= total
+	}
+	sent.mu.Lock()
+	prevHist, hadPrev := sent.hist[focus]
+	sent.hist[focus] = hist
+	sent.mu.Unlock()
+	if hadPrev {
+		l1 := 0.0
+		for i := range hist {
+			l1 += math.Abs(hist[i] - prevHist[i])
+		}
+		rep.ColorShift = round(l1/2, 4)
+	}
+	type cnt struct {
+		c rgb
+		n int
+	}
+	var counts []cnt
+	for c, n := range dominant {
+		counts = append(counts, cnt{c, n})
+	}
+	sort.Slice(counts, func(i, j int) bool { return counts[i].n > counts[j].n })
+	for i, c := range counts {
+		if i >= 5 {
+			break
+		}
+		rep.Colors = append(rep.Colors, ColorShare{Color: c.c, Share: round(float64(c.n)/float64(max(1, len(samples))), 3), N: len(samples)})
+	}
 	return rep
 }
 

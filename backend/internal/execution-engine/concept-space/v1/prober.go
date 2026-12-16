@@ -163,7 +163,10 @@ type Observation struct {
 	CursorX        int
 	CursorY        int
 	HasCursor      bool
-	Windows        string // X11 window list JSON (diagnostics only, never evidence)
+	ReadText       bool         // labels are to be read as text (full observations)
+	ColorShift     float64      // how much the color distribution of the sparse samples moved since the previous frame
+	Colors         []ColorShare // the dominant colors among the samples
+	Windows        string       // X11 window list JSON (diagnostics only, never evidence)
 	CaptureLatency time.Duration
 	Hint           Rect         // area an expectation is looked for in (zero = whole screen)
 	StaticOnly     bool         // run only static probers (diff probers would mistake a change for the concept)
@@ -189,8 +192,17 @@ type Observation struct {
 func NewObservation(id int64, img image.Image, prev *Observation) *Observation {
 	pix, w, h := toRGB(img)
 	seed := id*7919 + int64(time.Now().UnixNano()%1_000_003)
+	// Only the previous frame is ever compared against: the chain of frames
+	// is cut here so that history is not kept alive by the newest frame
+	// (every frame holds a full pixel buffer).
+	if prev != nil {
+		prev.prev = nil
+		if prev.DiffRef != nil {
+			prev.DiffRef = nil
+		}
+	}
 	return &Observation{
-		ID: id, At: time.Now(), Img: img, W: w, H: h, Pix: pix, prev: prev,
+		ID: id, At: time.Now(), Img: img, W: w, H: h, Pix: pix, prev: prev, ReadText: true,
 		evidence: map[string][]*Evidence{}, ran: map[string]bool{}, rng: rand.New(rand.NewSource(seed)),
 		profiles: map[string]*stripProfile{}, reads: map[string]int{},
 	}

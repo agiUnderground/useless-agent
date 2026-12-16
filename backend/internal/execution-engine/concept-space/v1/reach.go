@@ -1,0 +1,440 @@
+package conceptspace
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Reaching what is not on screen. Nothing here knows any concept: the
+// runner asks the graph where a thing comes from (what expects it after
+// which action), which commands do a thing (and how likely each is here),
+// and how a window is carried — the graph holds the knowledge.
+
+// windowsBefore lists the windows identified on the latest frame.
+func (r *Runner) windowsBefore() []*Instance {
+	obs := r.s.LatestFrame()
+	if obs == nil {
+		return nil
+	}
+	var out []*Instance
+	for _, inst := range r.s.NewEvaluator(obs).Evaluate(context.Background(), CWindow, 16) {
+		if inst.Identified {
+			out = append(out, inst)
+		}
+	}
+	return out
+}
+
+// existedBefore reports whether a rect is one of the windows identified
+// before the action.
+func (r *Runner) existedBefore(rect Rect) bool {
+	for _, b := range r.before {
+		if b.Rect.IoU(rect) >= 0.3 || b.Rect.ContainmentOf(rect) >= 0.6 || rect.ContainmentOf(b.Rect) >= 0.6 {
+			return true
+		}
+	}
+	return false
+}
+
+// available reports whether a concept can be acted on now: it is on
+// screen, or it is the desktop or the display, which always are.
+func (r *Runner) available(id string) bool {
+	return id == "desktop" || id == "display" || r.onScreen(id)
+}
+
+// produce brings on screen what a way needs but cannot find. The graph
+// says what expects that thing after which action on what: the
+// applications button expects the applications menu after a click, the
+// desktop expects its run dialog after a key. The expecting thing, when it
+// is on screen, is acted on through its own way, and the expectation is
+// verified like any other. It reports whether the thing now exists.
+func (r *Runner) produce(ctx context.Context, res *Resolution, plan Plan) bool {
+	need := plan.Target
+	if need == "" || ctx.Err() != nil {
+		return false
+	}
+	if r.identifiedNow(need) {
+		return true // it is on screen already (a menu left open, a dialog)
+	}
+	r.produced[need] = true
+	g := r.s.graph
+	// What produces it: the thing itself, and what holds it directly as a
+	// part (a menu holds its entries). An expectation of a *kind* of it (a
+	// launcher expects "a window" after a click) does not produce this
+	// particular thing and is not followed.
+	sources := []string{need}
+	for _, e := range g.In(need, RelHasPart) {
+		sources = append(sources, e.From)
+	}
+	type source struct {
+		from, action string
+		edge         *Edge
+	}
+	var cands []source
+	for _, cid := range uniqStrings(sources) {
+		for _, e := range g.In(cid, RelExpect) {
+			if !r.available(e.From) || e.From == need {
+				continue
+			}
+			for _, a := range e.MetaStrings("after") {
+				cands = append(cands, source{e.From, a, e})
+			}
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool { return r.s.EdgeProb(cands[i].edge) > r.s.EdgeProb(cands[j].edge) })
+	for _, c := range cands {
+		if ctx.Err() != nil {
+			return false
+		}
+		var way *Plan
+		for _, p := range r.s.Plans(c.action, c.from) {
+			if p.Primitive == "act.wait" || (p.Command && len(r.commandsFor(res, p)) == 0) {
+				continue
+			}
+			way = &p
+			break
+		}
+		if way == nil {
+			continue
+		}
+		if key := c.edge.MetaString("key"); key != "" {
+			if _, ok := way.Params["key"].(string); !ok {
+				way.Params["key"] = key
+			}
+		}
+		name := shortName(c.from)
+		if concept, ok := g.Get(c.from); ok && concept.Name != "" {
+			name = concept.Name
+		}
+		what := shortName(need)
+		if concept, ok := g.Get(need); ok && concept.Name != "" {
+			what = concept.Name
+		}
+		r.event("reach", need, "", fmt.Sprintf("%s is not on screen; the %s produces it: %s", what, name, r.describePlan(*way)))
+		r.subtask(2, fmt.Sprintf("No %s on screen: %s to get it", what, r.describePlan(*way)), true, nil)
+		inst := r.recognize(ctx, c.from)
+		if inst == nil {
+			r.event("reach", c.from, "", fmt.Sprintf("the %s is not on screen either", name))
+			continue
+		}
+		syn := &Resolution{ConceptID: c.from, ConceptName: name, ActionID: c.action, ActionName: c.action, ActOn: c.from, By: "graph", Confidence: r.s.EdgeProb(c.edge), Reason: "to get " + what}
+		ok, att := r.actAndVerify(ctx, syn, *way, inst, 0)
+		if ok {
+			r.event("reach", need, "", fmt.Sprintf("%s now on screen", what))
+			return true
+		}
+		r.event("reach", c.from, "", fmt.Sprintf("did not get the %s: %s", what, att.Note))
+	}
+	return false
+}
+
+// identifiedNow reports whether any instance of a concept is identified on
+// the latest frame.
+func (r *Runner) identifiedNow(conceptID string) bool {
+	obs := r.s.LatestFrame()
+	if obs == nil {
+		return false
+	}
+	for _, inst := range r.s.NewEvaluator(obs).Evaluate(context.Background(), conceptID, r.s.config.MaxAnchors) {
+		if inst.Identified {
+			return true
+		}
+	}
+	return false
+}
+
+// closeAfter closes a menu or dialog a way opened and left open, through the
+// graph's own way of closing it (a key), before the next way is tried.
+func (r *Runner) closeAfter(ctx context.Context, plan Plan) {
+	t := plan.Target
+	if t == "" || ctx.Err() != nil {
+		return
+	}
+	if !r.s.graph.IsA(t, CMenu) && !r.s.graph.IsA(t, "desktop.dialog") && t != CMenu {
+		return
+	}
+	if !r.onScreen(t) {
+		return
+	}
+	for _, p := range r.s.Plans("act.close", t) {
+		if p.Primitive != "act.key" {
+			continue
+		}
+		key, _ := p.Params["key"].(string)
+		var mods []string
+		if k, m, ok := normalizeKey(key); ok {
+			key, mods = k, m
+		}
+		if key == "" {
+			continue
+		}
+		r.event("act", t, "", fmt.Sprintf("close: %s", key))
+		_ = r.deps.Actuator.TapKey(ctx, key, mods)
+		sleepCtx(ctx, 400*time.Millisecond)
+		r.failed = nil
+		return
+	}
+}
+
+// commandsFor lists the command lines that do what the way is for, most
+// likely first: the target's `done-by` edges (and those of its kinds),
+// skipping commands that need an environment that is not this one.
+func (r *Runner) commandsFor(res *Resolution, plan Plan) []string {
+	if !plan.Command {
+		return nil
+	}
+	target := res.ActOn
+	if res.ActionID == "act.set" {
+		target = res.ConceptID
+	}
+	type cand struct {
+		cmd  string
+		p    float64
+		edge *Edge
+		skip bool
+		why  string
+	}
+	var cands []cand
+	seen := map[string]bool{}
+	for _, cid := range append([]string{target}, r.s.graph.Lineage(target)...) {
+		for _, e := range r.s.graph.Out(cid, RelDoneBy) {
+			cmd := e.MetaString("cmd")
+			if cmd == "" || seen[cmd] {
+				continue
+			}
+			seen[cmd] = true
+			c := cand{cmd: cmd, p: r.s.EdgeProb(e), edge: e}
+			if req := e.MetaString("requires"); req != "" && req != "none" && !r.onScreen(req) {
+				c.skip = true
+				c.why = req
+			}
+			cands = append(cands, c)
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].p > cands[j].p })
+	var out []string
+	for _, c := range cands {
+		if c.skip {
+			if concept, ok := r.s.graph.Get(c.why); ok {
+				r.event("plan", target, "", fmt.Sprintf("command %q skipped: for %s", c.cmd, concept.Name))
+			}
+			continue
+		}
+		out = append(out, c.cmd)
+	}
+	return out
+}
+
+// fillCommand substitutes what the request names into a command line: the
+// program's own name ({name}), the color ({color}) and a flat image of it
+// ({image}).
+func (r *Runner) fillCommand(res *Resolution, cmd string) (string, error) {
+	if !strings.Contains(cmd, "{") {
+		return cmd, nil
+	}
+	target := res.ActOn
+	if res.ActionID == "act.set" {
+		target = res.ConceptID
+	}
+	if c, ok := r.s.graph.Get(target); ok && strings.Contains(cmd, "{name}") {
+		name := strings.ToLower(c.Name)
+		if strings.ContainsAny(name, " ") {
+			name = strings.ToLower(shortName(c.ID))
+		}
+		cmd = strings.ReplaceAll(cmd, "{name}", name)
+	}
+	if value, ok := res.Params["value"].(string); ok && value != "" {
+		if c, ok := r.s.graph.Get(value); ok && c.Attributes != nil {
+			if hex, _ := c.Attributes["rgb"].(string); hex != "" {
+				cmd = strings.ReplaceAll(cmd, "{color}", hex)
+				if strings.Contains(cmd, "{image}") {
+					path, err := r.colorImage(hex)
+					if err != nil {
+						return "", err
+					}
+					cmd = strings.ReplaceAll(cmd, "{image}", path)
+				}
+			}
+		}
+	}
+	if strings.Contains(cmd, "{color}") || strings.Contains(cmd, "{image}") {
+		return "", fmt.Errorf("the request names no color for the command")
+	}
+	return cmd, nil
+}
+
+// colorImage writes a small image of one color, for desktops whose
+// background is set as a picture.
+func (r *Runner) colorImage(hex string) (string, error) {
+	dir := filepath.Join(os.TempDir(), "concept-space")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "color"+strings.ReplaceAll(strings.ToLower(hex), "#", "")+".png")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	rgbv, ok := parseHexColor(hex)
+	if !ok {
+		return "", fmt.Errorf("not a color: %s", hex)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			img.Set(x, y, color.RGBA{rgbv.R, rgbv.G, rgbv.B, 255})
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// dragGeometry is where a window is grabbed (its header, away from its
+// buttons) and where that point goes so the window lands where the request
+// says: a corner, a point, or a shift.
+func (r *Runner) dragGeometry(res *Resolution, plan Plan, inst *Instance) (gx, gy, tx, ty int, err error) {
+	screen := obsRectSize(r)
+	extent := inst.Rect
+	if r.recogRef != nil {
+		extent = r.s.ExtentOn(context.Background(), r.recogRef, inst)
+	}
+	header := Rect{X0: extent.X0, Y0: extent.Y0, X1: extent.X1, Y1: extent.Y0 + max(12, extent.H()/10)}
+	if r.recogRef != nil {
+		if h := r.s.findInside(context.Background(), r.recogRef, "desktop.window-header", extent.Pad(4)); h != nil {
+			header = h.Rect
+		}
+	}
+	// Not on a button: the first of a few points along the header that
+	// lies in no identified window button.
+	var buttons []Rect
+	if r.recogRef != nil {
+		for _, b := range r.s.NewEvaluator(r.recogRef).Evaluate(context.Background(), "desktop.window-button", 12) {
+			if b.Identified && header.Pad(6).ContainsRect(b.Rect) {
+				buttons = append(buttons, b.Rect.Pad(6))
+			}
+		}
+	}
+	_, gy = header.Center()
+	gx = header.X0
+	for _, fx := range []float64{0.15, 0.3, 0.45, 0.6, 0.75} {
+		x := header.X0 + int(fx*float64(header.W()))
+		free := true
+		for _, b := range buttons {
+			if b.ContainsPoint(x, gy) {
+				free = false
+				break
+			}
+		}
+		if free {
+			gx = x
+			break
+		}
+	}
+	if buttonsCoverAll(buttons, header) {
+		gx, gy = header.Center()
+	}
+	// Where the window's corner goes.
+	originX, originY := inst.Rect.X0, inst.Rect.Y0
+	params := plan.Params
+	if params == nil {
+		params = map[string]any{}
+	}
+	if v, ok := res.Params["corner"].(string); ok && v != "" {
+		if _, ok := params["corner"]; !ok {
+			params["corner"] = v
+		}
+	}
+	for _, k := range []string{"toX", "toY", "dx", "dy"} {
+		if v, ok := res.Params[k].(int); ok {
+			if _, ok := params[k]; !ok {
+				params[k] = v
+			}
+		}
+	}
+	margin := 12
+	switch params["corner"] {
+	case "top-left":
+		originX, originY = margin, margin
+	case "top-right":
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), margin
+	case "bottom-left":
+		originX, originY = margin, max(margin, screen.Y1-inst.Rect.H()-margin)
+	case "bottom-right":
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), max(margin, screen.Y1-inst.Rect.H()-margin)
+	case "center", "middle":
+		originX, originY = (screen.W()-inst.Rect.W())/2, (screen.H()-inst.Rect.H())/2
+	case "top-center":
+		originX, originY = (screen.W()-inst.Rect.W())/2, margin
+	case "bottom-center":
+		originX, originY = (screen.W()-inst.Rect.W())/2, max(margin, screen.Y1-inst.Rect.H()-margin)
+	case "left-center":
+		originX, originY = margin, (screen.H()-inst.Rect.H())/2
+	case "right-center":
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), (screen.H()-inst.Rect.H())/2
+	}
+	if x, y := intParam(params, "toX"), intParam(params, "toY"); x != 0 && y != 0 {
+		originX, originY = x, y
+	}
+	if dx, dy := intParam(params, "dx"), intParam(params, "dy"); dx != 0 || dy != 0 {
+		originX, originY = inst.Rect.X0+dx, inst.Rect.Y0+dy
+	}
+	if originX == inst.Rect.X0 && originY == inst.Rect.Y0 {
+		return 0, 0, 0, 0, fmt.Errorf("dragging needs a destination")
+	}
+	tx, ty = gx+(originX-inst.Rect.X0), gy+(originY-inst.Rect.Y0)
+	plan.Params = params
+	return gx, gy, tx, ty, nil
+}
+
+func buttonsCoverAll(buttons []Rect, header Rect) bool {
+	if len(buttons) == 0 {
+		return false
+	}
+	y0 := header.Y0 + header.H()/2
+	for _, fx := range []float64{0.15, 0.3, 0.45, 0.6, 0.75} {
+		x := header.X0 + int(fx*float64(header.W()))
+		free := true
+		for _, b := range buttons {
+			if b.ContainsPoint(x, y0) {
+				free = false
+			}
+		}
+		if free {
+			return false
+		}
+	}
+	return true
+}
+
+// dragExpectation is where the window should be after the drag.
+func (r *Runner) dragExpectation(res *Resolution, plan Plan, inst *Instance) *ExpectationState {
+	gx, gy, tx, ty, err := r.dragGeometry(res, plan, inst)
+	if err != nil {
+		return nil
+	}
+	_ = gx
+	_ = gy
+	expected := inst.Rect
+	expected.X0 += tx - gx
+	expected.Y0 += ty - gy
+	expected.X1 += tx - gx
+	expected.Y1 += ty - gy
+	if c, ok := r.s.graph.Get(CWindow); ok {
+		return &ExpectationState{ConceptID: CWindow, ConceptName: c.Name, Relation: "at-rect", Rect: expected, MinMs: 200, MaxMs: 3500}
+	}
+	return &ExpectationState{ConceptID: CWindow, ConceptName: "window", Relation: "at-rect", Rect: expected, MinMs: 200, MaxMs: 3500}
+}

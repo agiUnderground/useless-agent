@@ -183,7 +183,11 @@ func (s *SQLiteStore) LoadLearned(env string) (map[string]Learned, error) {
 			return nil, err
 		}
 		l.UpdatedAt = time.Unix(ts, 0)
-		out[key] = l
+		// Only ways and commands carry learned weights; recognition is not
+		// trained (older stores may still hold such rows).
+		if strings.Contains(key, "|means>") || strings.Contains(key, "|done-by>") {
+			out[key] = l
+		}
 	}
 	return out, rows.Err()
 }

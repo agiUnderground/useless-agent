@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/xgb"
 	"github.com/BurntSushi/xgb/xproto"
+	"useless-agent/internal/xconn"
 )
 
 // SuppressXGBLogs suppresses XGB logs
@@ -29,13 +30,10 @@ func CaptureX11Screenshot() (image.Image, error) {
 		os.Setenv("DISPLAY", display)
 	}
 
-	conn, err := xgb.NewConn()
-
+	conn, err := xconn.Shared(*config.Display)
 	if err != nil {
 		return nil, err
 	}
-
-	defer conn.Close()
 
 	setup := xproto.Setup(conn)
 	screen := setup.DefaultScreen(conn)

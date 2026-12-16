@@ -3,6 +3,7 @@ package conceptspace
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -29,6 +30,162 @@ func registerProbers(s *Space) {
 	r.Register(&colorProber{})
 	r.Register(&frameProber{})
 	r.Register(&buttonProber{})
+	r.Register(&lettersProber{})
+	r.Register(&envProber{})
+	r.Register(&backgroundProber{})
+	r.Register(&screenProber{})
+}
+
+// lettersProber reads the text of every label from its pixels (geometric
+// letter forms, see letters.go) and tells which named concepts the text
+// mentions: a thing named on screen is that thing — a menu entry reading
+// "Terminal" is the terminal, as far as opening it goes.
+type lettersProber struct{}
+
+func (lettersProber) ID() string   { return "pixel.letters" }
+func (lettersProber) Kind() string { return "pixel" }
+func (lettersProber) Fanout() int  { return 48 }
+func (lettersProber) Desc() string {
+	return "Reads labels as geometric letter forms (no templates, no OCR) and names the concepts the text mentions."
+}
+func (lettersProber) Needs() []string { return []string{"desktop.label"} }
+
+// NameMatch is a concept a label names, with how well its alias fits the letters.
+type NameMatch struct {
+	ConceptID string
+	Alias     string
+	Score     float64
+}
+
+// matchNames tells which concepts the words of a reading name: every word
+// of one of the concept's aliases must be read in one of the label's words.
+func matchNames(words [][]glyphItem, g *Graph) []NameMatch {
+	var out []NameMatch
+	for _, c := range g.Concepts() {
+		if c.Hidden || c.Kind == KindAction || c.Kind == KindRelation || c.Kind == KindTime || len(c.Aliases) == 0 {
+			continue
+		}
+		best, bestAlias := 0.0, ""
+		for _, alias := range c.Aliases {
+			tokens := Tokenize(alias)
+			if len(tokens) == 0 || len(tokens) > len(words) {
+				continue
+			}
+			total, ok := 0.0, true
+			for _, tok := range tokens {
+				runes := []rune(tok)
+				// The token is looked for in each word of the label and in each
+				// pair of adjacent words (a capital may be cut off its word).
+				bestTok, bestLen := 0.0, 0
+				consider := func(w []glyphItem) {
+					if abs64(len(w)-len(runes)) > 1 && len(runes) > 2 {
+						return
+					}
+					if sc := alignScore(w, runes); sc > bestTok {
+						bestTok, bestLen = sc, len(w)
+					}
+				}
+				for i, w := range words {
+					consider(w)
+					if i+1 < len(words) {
+						consider(append(append([]glyphItem{}, w...), words[i+1]...))
+					}
+				}
+				// A short word is easily read into garbage; a word read with
+				// another length must fit all the better.
+				need := 0.64
+				if len(runes) > 5 {
+					need = 0.6
+				}
+				if bestLen != len(runes) {
+					need = max(need, 0.68)
+				}
+				if bestTok < need {
+					ok = false
+					break
+				}
+				total += bestTok
+			}
+			if ok {
+				sc := total / float64(len(tokens))
+				if sc > best {
+					best, bestAlias = sc, alias
+				}
+			}
+		}
+		if best > 0 {
+			out = append(out, NameMatch{ConceptID: c.ID, Alias: bestAlias, Score: round(best, 3)})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	return out
+}
+
+func (p lettersProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	if scope.Anchor == nil || !obs.ReadText {
+		return nil, nil
+	}
+	r := scope.Anchor.Rect.Clamp(obs.W, obs.H)
+	if r.W() < 6 || r.H() < 5 {
+		return nil, nil
+	}
+	key := "pixel.letters|read|" + scope.Anchor.ID
+	if obs.Ran(key) {
+		return nil, nil
+	}
+	obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: "desktop.label", Scope: scope.Anchor.ID, At: time.Now()})
+	var vocab map[string]bool
+	if scope.Space != nil {
+		vocab = scope.Space.words()
+	}
+	rd := readLine(px, r, vocab)
+	if rd.Text == "" {
+		return nil, nil
+	}
+	scope.Anchor.Details["text"] = rd.Text
+	scope.Anchor.Details["textConf"] = round(rd.Score, 2)
+	if scope.Space == nil {
+		return nil, nil
+	}
+	var out []*Evidence
+	// A label names the thing it is part of: the button it sits on, the
+	// icon above it. The smallest thing that holds the label is what the
+	// name is evidence for (a program named in a menu entry is the entry).
+	holders := func(label Rect) *Evidence {
+		var best *Evidence
+		for _, cid := range []string{"desktop.panel-button", CApplicationsButton, "desktop.launcher", CIcon, "desktop.window-header", "desktop.button"} {
+			for _, h := range obs.Evidence(cid) {
+				if h.Rect.ContainsRect(label) && h.Rect.Area() >= label.Area() && h.Rect.Area() <= label.Area()*40 && (best == nil || h.Rect.Area() < best.Rect.Area()) {
+					best = h
+				}
+			}
+		}
+		return best
+	}
+	for _, m := range matchNames(rd.Words, scope.Space.graph) {
+		c, ok := scope.Space.graph.Get(m.ConceptID)
+		if !ok {
+			continue
+		}
+		// A name read on screen is specific evidence (its false-positive
+		// rate is low), so a good reading of the word is strong confidence.
+		conf := round(clamp(0.55+0.5*m.Score, 0, 0.98), 2)
+		rect, details := r, map[string]any{"static": true, "text": rd.Text, "alias": m.Alias, "match": m.Score, "named": true, "contentRect": rectDetails(r)}
+		if h := holders(r); h != nil {
+			// The thing named is the holder: it keeps the holder's form
+			// (its shape is a rectangle, as the holder's prober saw it).
+			rect = h.Rect
+			conf = round(conf*0.95, 2)
+			for _, k := range []string{"shape", "shapeConf", "color", "glyphs"} {
+				if v, ok := h.Details[k]; ok {
+					details[k] = v
+				}
+			}
+			details["contentRect"] = rectDetails(rect)
+		}
+		out = append(out, &Evidence{ConceptID: c.ID, ProberID: p.ID(), Conf: conf, Rect: rect, At: time.Now(), Details: details})
+	}
+	return out, nil
 }
 
 func hexColor(c rgb) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
@@ -1034,8 +1191,32 @@ func (popupProber) Needs() []string { return nil }
 func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
 	if s := scope.Space; s != nil {
 		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
+		_ = s.ensureEvidence(ctx, obs, CWindow, 0)
+		_ = s.ensureEvidence(ctx, obs, "desktop.window-header", 0)
+		_ = s.ensureEvidence(ctx, obs, "desktop.window-button", 0)
 	}
 	panels := obs.Evidence("desktop.panel")
+	// The body of a window is also a region of one color with text lines;
+	// what tells a menu from it is that no header sits on top of a menu
+	// and no window buttons sit in its top-right corner.
+	headers := obs.Evidence("desktop.window-header")
+	buttons := obs.Evidence("desktop.window-button")
+	underHeader := func(r Rect) bool {
+		for _, h := range headers {
+			// A header spanning the region's width whose band lies in the
+			// region's top rows: the region is a window's body.
+			if h.Rect.X0 <= r.X0+12 && h.Rect.X1 >= r.X1-12 && h.Rect.Y0 >= r.Y0-6 && h.Rect.Y0 <= r.Y0+40 {
+				return true
+			}
+		}
+		for _, b := range buttons {
+			cx, cy := b.Rect.Center()
+			if r.ContainsPoint(cx, cy) && cy-r.Y0 <= 40 && cx >= r.X1-80 {
+				return true
+			}
+		}
+		return false
+	}
 	inPanel := func(r Rect) bool {
 		for _, pn := range panels {
 			// Mostly inside a panel, or mostly made of the panel.
@@ -1072,15 +1253,29 @@ func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		cands = append(cands, cand{r})
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].r.Area() > cands[j].r.Area() })
+	// A menu opened over a window joins it into one region of "not
+	// desktop": the regions of one color inside a candidate are tried on
+	// their own (the menu is a rectangle of one color holding text lines).
+	var regions []Rect
+	for _, c := range cands {
+		r := Rect{X0: c.r.X0 + 4, Y0: c.r.Y0 + 4, X1: c.r.X1 - 4, Y1: c.r.Y1 - 4}.Clamp(obs.W, obs.H)
+		if r.W() < 40 || r.H() < 30 {
+			continue
+		}
+		regions = append(regions, r)
+		if r.W() >= 120 && r.H() >= 120 {
+			regions = append(regions, colorRegions(px, r, 8)...)
+		}
+	}
 	var out []*Evidence
 	checked := 0
-	for _, c := range cands {
-		if checked >= 6 {
-			break
+	seen := map[Rect]bool{}
+	for _, r := range regions {
+		if checked >= 10 || seen[r] {
+			continue
 		}
+		seen[r] = true
 		checked++
-		// Inset from the grid cells: samples must stay inside the region.
-		r := Rect{X0: c.r.X0 + 4, Y0: c.r.Y0 + 4, X1: c.r.X1 - 4, Y1: c.r.Y1 - 4}.Clamp(obs.W, obs.H)
 		if r.W() < 40 || r.H() < 30 {
 			continue
 		}
@@ -1104,12 +1299,37 @@ func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		case reg <= 0.7:
 			conf += 0.1
 		}
-		rect := c.r.Clamp(obs.W, obs.H)
+		rect := r
+		if underHeader(rect) {
+			continue
+		}
+		// The body of a window is of the window's own color; a menu that
+		// opens over a window is of another color than what it covers.
+		bodyOfWindow := false
+		for _, w := range obs.Evidence(CWindow) {
+			if w.Rect.ContainmentOf(rect) >= 0.7 {
+				if wc := px.RectEstimate(w.Rect, 32, 24); dist(wc.Color, menuBG) < 75 {
+					bodyOfWindow = true
+					break
+				}
+			}
+		}
+		if bodyOfWindow {
+			continue
+		}
 		out = append(out, &Evidence{ConceptID: "desktop.menu", ProberID: p.ID(), Conf: round(clamp(conf, 0, 0.98), 2), Rect: rect, At: time.Now(),
 			Details: map[string]any{"static": true, "lines": len(lines), "regularity": round(reg, 2), "color": hexColor(menuBG), "shape": "rectangle", "shapeConf": 0.8}})
 		for i, l := range lines {
 			out = append(out, &Evidence{ConceptID: "desktop.label", ProberID: p.ID(), Conf: 0.75, Rect: l.Rect, At: time.Now(),
 				Details: map[string]any{"static": true, "line": i, "ink": round(l.Ink, 2), "contentRect": rectDetails(l.Rect)}})
+			// Each line of a menu is one entry: a label (with its icon) that
+			// can be clicked for what it names.
+			entry := l.Rect
+			if entry.X0 > rect.X0 {
+				entry.X0 = max(rect.X0+2, entry.X0-18) // the entry begins at its icon
+			}
+			out = append(out, &Evidence{ConceptID: "desktop.menu-entry", ProberID: p.ID(), Conf: 0.7, Rect: entry, At: time.Now(),
+				Details: map[string]any{"static": true, "line": i, "contentRect": rectDetails(entry)}})
 		}
 	}
 	return out, nil
@@ -1262,6 +1482,20 @@ func (p headerButtonsProber) Probe(ctx context.Context, obs *Observation, px *Pi
 		out = append(out, &Evidence{ConceptID: "desktop.window-button", ProberID: p.ID(), Conf: round(conf, 2), Rect: rect, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "contentRect": rectDetails(content), "headerColor": hexColor(sp.Bg), "panelColor": hexColor(sp.Bg), "posRight": round(float64(hr.X1-seg.X1)/float64(hr.W()), 3)}})
 	}
+	// Which button is which is a matter of order: on Linux desktops the
+	// close button is the rightmost, the maximize button next to it, the
+	// minimize button next (minimize, maximize, close from left to right).
+	buttons := out
+	sort.SliceStable(buttons, func(i, j int) bool { return buttons[i].Rect.X0 > buttons[j].Rect.X0 })
+	names := []string{"desktop.window-button.close", "desktop.window-button.maximize", "desktop.window-button.minimize"}
+	confs := []float64{0.9, 0.8, 0.7}
+	for i, b := range buttons {
+		if i >= len(names) {
+			break
+		}
+		out = append(out, &Evidence{ConceptID: names[i], ProberID: p.ID(), Conf: confs[i], Rect: b.Rect, At: time.Now(),
+			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "contentRect": b.Details["contentRect"], "order": i, "static": true}})
+	}
 	return out, nil
 }
 
@@ -1285,8 +1519,15 @@ func (p desktopIconProber) Probe(ctx context.Context, obs *Observation, px *Pixe
 	bg := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24).Color
 	if s := scope.Space; s != nil {
 		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
+		_ = s.ensureEvidence(ctx, obs, CWindow, 0)
+		_ = s.ensureEvidence(ctx, obs, "desktop.window-header", 0)
+		_ = s.ensureEvidence(ctx, obs, "desktop.window-button", 0)
 	}
 	panels := obs.Evidence("desktop.panel")
+	// The body of a window is also a region of one color with text lines;
+	// what tells a menu from it is that no header sits on top of a menu
+	// and no window buttons sit in its top-right corner.
+
 	inPanel := func(r Rect) bool {
 		for _, pn := range panels {
 			if pn.Rect.Pad(4).Overlaps(r) {
@@ -1388,7 +1629,7 @@ func (colorProber) Desc() string {
 	return "Names the dominant color of a region with the nearest color concept of the graph (by RGB distance)."
 }
 func (colorProber) Needs() []string {
-	return []string{"desktop.panel", "desktop.window", "desktop.window-header", "desktop.window-button", "desktop.menu", "desktop.button"}
+	return []string{"background", "desktop.panel", "desktop.window", "desktop.window-header", "desktop.window-button", "desktop.menu", "desktop.button"}
 }
 
 func (p colorProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
@@ -1474,7 +1715,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	checked := 0
 	for _, c := range maskComponents(grid, gw, gh) {
 		r := Rect{X0: c.Rect.X0 * step, Y0: c.Rect.Y0 * step, X1: min(obs.W, c.Rect.X1*step), Y1: min(obs.H, c.Rect.Y1*step)}
-		if r.W() < 200 || r.H() < 120 || r.Area() > obs.W*obs.H*7/10 {
+		if r.W() < 200 || r.H() < 120 || r.Area() > obs.W*obs.H*99/100 {
 			continue
 		}
 		// Mostly filled: a window is a solid area, not scattered icons. A
@@ -1541,6 +1782,35 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		out = append(out, &Evidence{ConceptID: "desktop.window", ProberID: p.ID(), Conf: 0.55, Rect: r, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "source": "framed region", "hollow": hollow, "lines": len(lines), "color": hexColor(desktop)}})
 	}
+	// A window that fills the screen leaves no desktop to compare against:
+	// the screen's dominant color is then the window's own. The whole area
+	// below the panel is tried as one window when a header band sits at
+	// its top (a band of another color than the body).
+	biggest := 0
+	for _, e := range out {
+		biggest = max(biggest, e.Rect.Area())
+	}
+	if biggest < obs.W*obs.H/2 {
+		top := 0
+		for _, pn := range panels {
+			if pn.Rect.Y0 <= 4 && pn.Rect.W() >= obs.W/2 && pn.Rect.Y1 > top && pn.Rect.Y1 < obs.H/4 {
+				top = pn.Rect.Y1
+			}
+		}
+		r := Rect{X0: 0, Y0: top, X1: obs.W, Y1: obs.H}
+		band := px.RectEstimate(Rect{X0: obs.W / 4, Y0: r.Y0 + 2, X1: obs.W * 3 / 4, Y1: r.Y0 + 8}, 32, 24)
+		body := px.RectEstimate(Rect{X0: obs.W / 4, Y0: r.Y0 + r.H()/2 - 8, X1: obs.W * 3 / 4, Y1: r.Y0 + r.H()/2 + 8}, 32, 24)
+		corners := 0
+		for _, c := range [][2]int{{obs.W / 10, obs.H - 12}, {obs.W / 2, obs.H - 12}, {obs.W - obs.W/10, obs.H - 12}} {
+			if dist(px.At(c[0], c[1]), body.Color) < 40 {
+				corners++
+			}
+		}
+		if band.Share >= 0.6 && body.Share >= 0.5 && corners >= 2 && dist(band.Color, body.Color) > 30 {
+			out = append(out, &Evidence{ConceptID: "desktop.window", ProberID: p.ID(), Conf: 0.7, Rect: r, At: time.Now(),
+				Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "source": "fills the screen", "hollow": false, "lines": 0, "color": hexColor(desktop), "maximized": true}})
+		}
+	}
 	return out, nil
 }
 
@@ -1603,4 +1873,174 @@ func (p buttonProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "contentRect": rectDetails(b), "bodyColor": hexColor(bg), "panelColor": hexColor(bg)}})
 	}
 	return out, nil
+}
+
+// envProber names the desktop environment from the X11 window classes of
+// the session: an environment probing (like asking the disk's size), not a
+// pixel pattern — the panels and the window manager of each environment
+// are known programs.
+type envProber struct{}
+
+func (envProber) ID() string   { return "x11.env" }
+func (envProber) Kind() string { return "env" }
+func (envProber) Desc() string {
+	return "Names the desktop environment from the programs that draw the session (X11 window classes)."
+}
+func (envProber) Needs() []string { return nil }
+
+var envClasses = map[string][]string{
+	"xfce":     {"xfce4-panel", "xfwm4", "xfce4-session", "xfdesktop", "xfce4-appfinder", "whiskermenu"},
+	"kde":      {"plasmashell", "kwin", "krunner", "plasma"},
+	"gnome":    {"gnome-shell", "mutter", "gnome-terminal"},
+	"mate":     {"mate-panel", "marco", "mate-session"},
+	"cinnamon": {"cinnamon", "nemo"},
+}
+
+func (p envProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope Scope) ([]*Evidence, error) {
+	if scope.Space == nil || obs.Windows == "" {
+		return nil, nil
+	}
+	var snap struct {
+		Windows []struct {
+			Class    string `json:"class"`
+			Instance string `json:"instance"`
+		} `json:"windows"`
+	}
+	if err := json.Unmarshal([]byte(obs.Windows), &snap); err != nil {
+		return nil, nil
+	}
+	hits := map[string]int{}
+	for _, w := range snap.Windows {
+		c := strings.ToLower(w.Class + " " + w.Instance)
+		for env, classes := range envClasses {
+			for _, cl := range classes {
+				if strings.Contains(c, cl) {
+					hits[env] += len(cl)
+				}
+			}
+		}
+	}
+	best, bestN := "", 0
+	for env, n := range hits {
+		if n > bestN {
+			best, bestN = env, n
+		}
+	}
+	if best == "" || scope.ConceptID != best {
+		return nil, nil
+	}
+	screen := Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}
+	return []*Evidence{{ConceptID: best, ProberID: p.ID(), Conf: 0.95, Rect: screen, At: time.Now(),
+		Details: map[string]any{"static": true, "windows": len(snap.Windows), "hits": bestN, "env": best}}}, nil
+}
+
+// backgroundProber proposes the background inside each menu and window: the
+// surface its content is drawn on.
+type backgroundProber struct{}
+
+func (backgroundProber) ID() string   { return "pixel.background" }
+func (backgroundProber) Kind() string { return "pixel" }
+func (backgroundProber) Desc() string {
+	return "The background: the screen itself, and the surface inside each menu and window; its color is sampled."
+}
+func (backgroundProber) Needs() []string { return []string{CMenu, CWindow, "desktop.dialog"} }
+
+func (p backgroundProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	if scope.Anchor == nil {
+		return nil, nil
+	}
+	inner := scope.Anchor.Rect.Clamp(obs.W, obs.H)
+	if inner.W() > 16 && inner.H() > 16 {
+		inner = Rect{X0: inner.X0 + 6, Y0: inner.Y0 + 6, X1: inner.X1 - 6, Y1: inner.Y1 - 6}
+	} else {
+		inner = Rect{X0: inner.X0 + 1, Y0: inner.Y0 + 1, X1: inner.X1 - 1, Y1: inner.Y1 - 1}
+	}
+	if inner.Area() <= 0 {
+		return nil, nil
+	}
+	est := px.RectEstimate(inner, 24, 24)
+	return []*Evidence{{ConceptID: "background", ProberID: p.ID(), Conf: 0.8, Rect: inner, At: time.Now(),
+		Details: map[string]any{"static": true, "area": true, "of": scope.Anchor.ConceptID, "color": hexColor(est.Color), "colorShare": round(est.Share, 2)}}}, nil
+}
+
+// screenProber proposes the desktop's background: the screen itself, what
+// everything else is drawn on (menus and windows have their own).
+type screenProber struct{}
+
+func (screenProber) ID() string   { return "pixel.screen" }
+func (screenProber) Kind() string { return "pixel" }
+func (screenProber) Desc() string {
+	return "The background of the desktop: the screen itself; its color is sampled sparsely."
+}
+func (screenProber) Needs() []string { return nil }
+
+func (p screenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
+	screen := Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}
+	est := px.RectEstimate(screen, 96, 24)
+	if est.Share < 0.3 {
+		return nil, nil
+	}
+	return []*Evidence{{ConceptID: "background", ProberID: p.ID(), Conf: round(clamp(0.5+est.Share/2, 0, 0.98), 2), Rect: screen, At: time.Now(),
+		Details: map[string]any{"static": true, "area": true, "screen": true, "color": hexColor(est.Color), "colorShare": round(est.Share, 2), "shape": "rectangle", "shapeConf": 0.9}}}, nil
+}
+
+// colorRegions returns the surfaces of one color a region is made of:
+// its cells (sampled on a grid) grouped by color, and the bounding box of
+// each connected group (a menu opened over a window is one such surface).
+func colorRegions(px *Pixels, r Rect, step int) []Rect {
+	type cluster struct {
+		color rgb
+		cells [][2]int // gx, gy
+	}
+	var clusters []*cluster
+	gw := (r.W() + step - 1) / step
+	for y := r.Y0 + step/2; y < r.Y1; y += step {
+		for x := r.X0 + step/2; x < r.X1; x += step {
+			c := px.At(x, y)
+			found := (*cluster)(nil)
+			for _, cl := range clusters {
+				if dist(cl.color, c) < 40 {
+					found = cl
+					break
+				}
+			}
+			if found == nil {
+				if len(clusters) >= 12 {
+					continue
+				}
+				found = &cluster{color: c}
+				clusters = append(clusters, found)
+			}
+			found.cells = append(found.cells, [2]int{(x - r.X0) / step, (y - r.Y0) / step})
+		}
+	}
+	sort.Slice(clusters, func(i, j int) bool { return len(clusters[i].cells) > len(clusters[j].cells) })
+	var out []Rect
+	for i, cl := range clusters {
+		if i >= 5 || len(cl.cells) < 60 {
+			break
+		}
+		gh := (r.H() + step - 1) / step
+		mask := make([]bool, gw*gh)
+		for _, c := range cl.cells {
+			mask[c[1]*gw+c[0]] = true
+		}
+		// The largest connected surface of this color.
+		var best component
+		for _, c := range maskComponents(mask, gw, gh) {
+			if c.Area > best.Area {
+				best = c
+			}
+		}
+		if best.Area < 40 {
+			continue
+		}
+		box := Rect{X0: max(r.X0, r.X0+best.Rect.X0*step-step/2), Y0: max(r.Y0, r.Y0+best.Rect.Y0*step-step/2),
+			X1: min(r.X1, r.X0+best.Rect.X1*step+step/2), Y1: min(r.Y1, r.Y0+best.Rect.Y1*step+step/2)}
+		if box.W() < 60 || box.H() < 40 {
+			continue
+		}
+		out = append(out, box)
+	}
+	return out
 }

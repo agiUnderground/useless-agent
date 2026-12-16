@@ -80,11 +80,21 @@ func (ev *Evaluator) Evaluate(ctx context.Context, conceptID string, maxAnchors 
 		maxAnchors = ev.s.config.MaxAnchors
 	}
 	var anchors []*Evidence
-	for _, aid := range g.AnchorConcepts(conceptID) {
-		if err := ev.s.ensureEvidence(ctx, ev.obs, aid, 0); err != nil && ctx.Err() != nil {
-			return nil
+	// Evidence offered for the concept itself (a label naming it, a header
+	// button prober saying "this is the maximize button") is what it is;
+	// only without any does what its ancestors' probers propose count (the
+	// maximize button would otherwise be any window button at the right).
+	if err := ev.s.ensureEvidence(ctx, ev.obs, conceptID, 0); err != nil && ctx.Err() != nil {
+		return nil
+	}
+	anchors = append(anchors, ev.obs.Evidence(conceptID)...)
+	if len(anchors) == 0 {
+		for _, aid := range g.AnchorConcepts(conceptID) {
+			if err := ev.s.ensureEvidence(ctx, ev.obs, aid, 0); err != nil && ctx.Err() != nil {
+				return nil
+			}
+			anchors = append(anchors, ev.obs.Evidence(aid)...)
 		}
-		anchors = append(anchors, ev.obs.Evidence(aid)...)
 	}
 	anchors = topEvidence(anchors, maxAnchors, 0.2)
 	anchors = dedupeAnchors(anchors)
@@ -298,6 +308,12 @@ func (ev *Evaluator) referenceRect(conceptID string, inst *Instance) (Rect, bool
 	bestScore := 0.0
 	for _, cand := range ev.obs.Evidence(conceptID) {
 		score := float64(cand.Rect.Intersection(inst.Rect).Area()) / float64(max(1, inst.Rect.Area()))
+		if score >= 1 {
+			// Fully inside several (a strip within the panel): the largest
+			// is the reference — a clock is not at the left end of a strip
+			// cut around it, but of the whole panel.
+			score = 1 + float64(cand.Rect.Area())/float64(max(1, ev.obs.W*ev.obs.H))
+		}
 		if score == 0 {
 			// Touching: a header on top of its window body, a strip next to it.
 			touching := (abs64(cand.Rect.Y1-inst.Rect.Y0) <= 4 || abs64(inst.Rect.Y1-cand.Rect.Y0) <= 4) &&
