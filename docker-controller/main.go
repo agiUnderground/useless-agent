@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -287,18 +288,23 @@ func (c *dockerClient) removeVolume(name string) error {
 // honours DESKTOP=kde. The context is empty — everything is in the file.
 const kdeDockerfile = `FROM %s
 USER root
-# falkon's postinst links its spell-check dictionaries into /usr/share/qt5/,
-# which does not exist when only Qt6 is installed (falkon is Qt6 now): ln
-# fails and dpkg aborts the whole install. The directory is created first.
+# falkon (installed below) links its spell-check dictionaries into
+# /usr/share/qt5/, which does not exist when only Qt6 is installed (falkon is
+# Qt6 now): ln fails and dpkg aborts the whole install. The directory is
+# created first.
+# Three layers on purpose: a build that is interrupted (a compose restart)
+# keeps its finished layers; the next one resumes after them.
 RUN mkdir -p /usr/share/qt5 && \
-    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      kde-plasma-desktop konsole dolphin kate falkon \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends kde-plasma-desktop \
+    && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      konsole dolphin kate falkon \
     && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 # kde-plasma-desktop depends on "plasma-session-wayland | plasma-session-x11"
 # and apt takes the Wayland one; under Xvfb the X11 session is the one that
 # runs, with its window manager — which it only recommends, so with
 # --no-install-recommends neither comes along (no kwin: no panel, no window
-# management). Its own layer: the big one above stays cached.
+# management).
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       plasma-session-x11 kwin-x11 \
     && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
@@ -341,13 +347,34 @@ func (c *dockerClient) buildImage(tag, base, dockerfile string) error {
 // ensureKdeImage makes the KDE image current: the desktop image exists
 // (built from the app image when missing — minutes), and the KDE image
 // carries the app image's current binary, which its label records (seconds).
+var errDesktopBuilding = errors.New("the KDE desktop image is being built (the first time takes about 15 minutes); try again in a few minutes")
+
+var desktopBuildStarted atomic.Bool
+
+// ensureKdeImage makes the KDE image current: the desktop image exists (its
+// first build takes minutes and runs in the background — a request never
+// waits for it), and the KDE image carries the app image's current binary
+// (seconds, in the request).
 func (c *dockerClient) ensureKdeImage(base string) error {
+	if !c.imageExists(kdeDesktopTag) {
+		if desktopBuildStarted.CompareAndSwap(false, true) {
+			go func() {
+				defer desktopBuildStarted.Store(false)
+				buildMu.Lock()
+				defer buildMu.Unlock()
+				if !c.imageExists(kdeDesktopTag) {
+					if err := c.buildLocked(kdeDesktopTag, base, kdeDockerfile, nil); err != nil {
+						log.Printf("building %s in the background failed (it will be tried again on request): %v", kdeDesktopTag, err)
+					}
+				}
+			}()
+		}
+		return errDesktopBuilding
+	}
 	buildMu.Lock()
 	defer buildMu.Unlock()
 	if !c.imageExists(kdeDesktopTag) {
-		if err := c.buildLocked(kdeDesktopTag, base, kdeDockerfile, nil); err != nil {
-			return err
-		}
+		return errDesktopBuilding
 	}
 	baseID, _ := c.imageMeta(base)
 	if _, labels := c.imageMeta(kdeImageTag); baseID != "" && labels[baseLabel] == baseID {
@@ -711,8 +738,8 @@ func main() {
 		}
 		base, err := chooseImage(src, d.imageExists)
 		if err == nil {
-			if err := d.ensureKdeImage(base); err != nil {
-				log.Printf("building %s in the background failed (it will be built on request): %v", kdeImageTag, err)
+			if err := d.ensureKdeImage(base); err != nil && !errors.Is(err, errDesktopBuilding) {
+				log.Printf("building %s in the background failed (it will be tried again on request): %v", kdeImageTag, err)
 			}
 		}
 	}()
@@ -744,6 +771,8 @@ func withAuth(h apiHandler) http.HandlerFunc {
 				status = http.StatusBadRequest
 			case errors.Is(err, errNotFound):
 				status = http.StatusNotFound
+			case errors.Is(err, errDesktopBuilding):
+				status = http.StatusServiceUnavailable
 			}
 			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 			writeErr(w, status, err)
