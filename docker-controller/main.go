@@ -289,6 +289,14 @@ RUN mkdir -p /usr/share/qt5 && \
     apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       kde-plasma-desktop konsole dolphin kate falkon \
     && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+# kde-plasma-desktop depends on "plasma-session-wayland | plasma-session-x11"
+# and apt takes the Wayland one; under Xvfb the X11 session is the one that
+# runs, with its window manager — which it only recommends, so with
+# --no-install-recommends neither comes along (no kwin: no panel, no window
+# management). Its own layer: the big one above stays cached.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      plasma-session-x11 kwin-x11 \
+    && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 ENV DESKTOP=kde DISPLAY=:2
 RUN printf '%%s\n' \
   '#!/bin/bash' \

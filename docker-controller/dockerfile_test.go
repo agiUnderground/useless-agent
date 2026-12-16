@@ -22,6 +22,14 @@ func TestKdeDockerfileRendersAndItsStartStepRuns(t *testing.T) {
 	if !strings.HasPrefix(d, "FROM useless-agent-backend:latest\n") {
 		t.Fatalf("the base image is not filled in:\n%s", d)
 	}
+	// Without the X11 session and its window manager the image only has the
+	// Wayland session, which cannot run under Xvfb (seen: plasmashell up, no
+	// kwin, no panel).
+	for _, pkg := range []string{"plasma-session-x11", "kwin-x11"} {
+		if !strings.Contains(d, pkg) {
+			t.Fatalf("the image does not install %s:\n%s", pkg, d)
+		}
+	}
 
 	i := strings.Index(d, "RUN printf")
 	if i < 0 {
