@@ -758,7 +758,8 @@ fieldset legend {
 }
 
 #llmSendButton {
-  height: 54px;
+  /* height lives on the chat row (--send-h in ChatFieldset.css) so the
+     microphone, a square next to Send, can never drift from it */
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.02em;

@@ -499,18 +499,23 @@
 }
 
 /** Voice input left of Send, on one row: the microphone is a small square
- *  exactly as tall as Send; Send takes all the remaining width. Fixed,
- *  explicit sizes — nothing derived from stretch or aspect ratios. */
+ *  exactly as tall as Send; Send takes all the remaining width.
+ *  One source of truth for the height: --send-h on the row. Both buttons take
+ *  it through selectors that outrank `#llmSendButton` in Toolbar.css (an ID
+ *  rule beats any class rule, so a plain `.chat-send-row .control-button`
+ *  height never applied to Send — that is how the mic ended up shorter). */
 .chat-send-row {
+  --send-h: 54px;
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
 }
-.chat-send-row .control-button {
+.chat-send-row .control-button,
+.chat-send-row #llmSendButton {
   margin-top: 0;
-  height: 42px;
+  height: var(--send-h);
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -520,11 +525,11 @@
   line-height: 1;
 }
 .chat-send-row .mic-button {
-  flex: 0 0 42px;
-  width: 42px;
-  min-width: 42px;
-  max-width: 42px;
-  height: 42px;
+  flex: 0 0 var(--send-h);
+  width: var(--send-h);
+  min-width: var(--send-h);
+  max-width: var(--send-h);
+  height: var(--send-h);
   padding: 0;
   font-size: 16px;
 }
