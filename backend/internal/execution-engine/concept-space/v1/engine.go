@@ -53,34 +53,39 @@ func (Engine) Run(ctx context.Context, task *executionengine.Task, deps *executi
 	// is executed as the tasks it names, in order.
 	clauses := Clauses(task.Message)
 	if len(clauses) > 1 {
+		// The chain is one task: its status is reported once, when the last
+		// clause is done (or a clause failed and the rest were abandoned),
+		// never after the first.
+		chain := &chainReporter{Reporter: deps.Reporter}
+		cdeps := *deps
+		cdeps.Reporter = chain
 		var results []string
-		completed := 0
 		for i, clause := range clauses {
-			deps.Reporter.UpdateSubtask(task.ID, 1, fmt.Sprintf("Task %d of %d: %s", i+1, len(clauses), clause), true, nil)
-			err := runOne(ctx, task, deps, s, clause, i+1, len(clauses))
-			status := executionengine.StatusCompleted
+			chain.Reporter.UpdateSubtask(task.ID, 1, fmt.Sprintf("Task %d of %d: %s", i+1, len(clauses), clause), true, nil)
+			err := runOne(ctx, task, &cdeps, s, clause, i+1, len(clauses))
 			if err != nil {
-				status = executionengine.StatusBroken
-			}
-			if err == nil {
-				completed++
-				results = append(results, fmt.Sprintf("%d. %s — done", i+1, clause))
-			} else {
 				results = append(results, fmt.Sprintf("%d. %s — %s", i+1, clause, err.Error()))
-				// A later task often depends on the earlier one; a failed
-				// step stops the chain.
-				break
+				for j := i + 1; j < len(clauses); j++ {
+					results = append(results, fmt.Sprintf("%d. %s — not tried: the step before it failed", j+1, clauses[j]))
+				}
+				chain.Reporter.UpdateTaskStatus(task.ID, executionengine.StatusBroken, strings.Join(results, "; "))
+				return fmt.Errorf("%s", strings.Join(results, "; "))
 			}
-			_ = status
+			results = append(results, fmt.Sprintf("%d. %s — done", i+1, clause))
 		}
-		summary := strings.Join(results, "; ")
-		if completed == len(clauses) {
-			return nil
-		}
-		return fmt.Errorf("%s", summary)
+		chain.Reporter.UpdateTaskStatus(task.ID, executionengine.StatusCompleted, strings.Join(results, "; "))
+		return nil
 	}
 	return runOne(ctx, task, deps, s, task.Message, 1, 1)
 }
+
+// chainReporter forwards progress but holds back the task status: a chain
+// of tasks is one task, reported when the chain is done.
+type chainReporter struct {
+	executionengine.Reporter
+}
+
+func (c *chainReporter) UpdateTaskStatus(taskID, status, message string) {}
 
 // runOne executes one task (one clause of a request) on the concept space.
 func runOne(ctx context.Context, task *executionengine.Task, deps *executionengine.Dependencies, s *Space, request string, index, total int) error {
