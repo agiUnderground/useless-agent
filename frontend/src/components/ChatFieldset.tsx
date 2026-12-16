@@ -108,6 +108,87 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
     };
   }, [modelMenuOpen, engineMenuOpen]);
 
+  // Voice input: the browser's speech recognizer transcribes live; every
+  // finished sentence is sent as its own task at once (the execution engine
+  // decides what to do with each sentence, in order), while the words still
+  // being said are shown in the field.
+  const [listening, setListening] = useState(false);
+  const [speechSupported] = useState(() => typeof window !== 'undefined' && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition));
+  const recognizerRef = useRef<any>(null);
+  const committedRef = useRef('');
+  const listeningRef = useRef(false);
+  const messageRef = useRef(message);
+  messageRef.current = message;
+
+  const stopListening = () => {
+    listeningRef.current = false;
+    setListening(false);
+    try {
+      recognizerRef.current?.stop();
+    } catch {
+      /* not running */
+    }
+    committedRef.current = '';
+  };
+
+  const startListening = () => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = navigator.language || 'en-US';
+    committedRef.current = messageRef.current ? messageRef.current + ' ' : '';
+    const sentenceComplete = (text: string) => /[.!?]$/.test(text.trim()) || text.trim().split(/\s+/).length >= 5;
+    rec.onresult = (event: any) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        const transcript = res[0]?.transcript ?? '';
+        if (res.isFinal) {
+          committedRef.current = (committedRef.current + ' ' + transcript).replace(/\s+/g, ' ').trim() + ' ';
+          const sentence = transcript.trim();
+          // A finished sentence that says something whole goes to the engine
+          // now; the rest keeps accumulating in the field.
+          if (sentence && sentenceComplete(sentence)) {
+            void onSendMessage(sentence, userAssistActive);
+            committedRef.current = committedRef.current.replace(sentence, '').trim();
+            committedRef.current = committedRef.current ? committedRef.current + ' ' : '';
+          }
+        } else {
+          interim += transcript;
+        }
+      }
+      setMessage((committedRef.current + ' ' + interim).replace(/\s+/g, ' ').trim());
+    };
+    rec.onerror = (event: any) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        listeningRef.current = false;
+        setListening(false);
+      }
+    };
+    rec.onend = () => {
+      // The recognizer stops after a pause; keep listening until told not to.
+      if (listeningRef.current) {
+        try {
+          rec.start();
+        } catch {
+          /* already started */
+        }
+      }
+    };
+    recognizerRef.current = rec;
+    listeningRef.current = true;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      /* already started */
+    }
+  };
+
+  useEffect(() => () => stopListening(), []);
+
   // Handle message submission
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) {
@@ -461,6 +542,21 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
         onKeyDown={handleKeyDown}
       />
       
+      {/* Voice input: speak instead of type (left of Send) */}
+      {speechSupported && (
+        <button
+          type="button"
+          className={`control-button mic-button ${listening ? 'is-listening' : ''} ${userAssistActive ? 'user-assist-active' : ''}`}
+          id="llmMicButton"
+          style={{ marginTop: '10px' }}
+          onClick={listening ? stopListening : startListening}
+          title={listening ? 'Stop listening' : 'Speak: each finished sentence is sent as a task while you talk'}
+          aria-pressed={listening}
+        >
+          {listening ? '⏹' : '🎙'}
+        </button>
+      )}
+
       {/* Send button */}
       <button
         className={`control-button ${userAssistActive ? 'user-assist-active' : ''}`}

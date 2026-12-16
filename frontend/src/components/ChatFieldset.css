@@ -478,3 +478,13 @@
   border-color: #3a404b;
   color: #e7e9ec;
 }
+
+/** Voice input button (left of Send): lights up while listening. */
+.mic-button.is-listening {
+  color: var(--accent, #e0a83a) !important;
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
