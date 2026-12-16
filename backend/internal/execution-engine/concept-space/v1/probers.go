@@ -1406,7 +1406,7 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 	if top.Share >= 0.6 && dist(top.Color, body.Color) > 30 {
 		header = top.Color
 		in := share(header)
-		if h := findHeight(r.Y0, r.Y0+4, min(120, r.H()/2), in); h > 0 && h-r.Y0+1 >= 14 {
+		if h := findHeight(r.Y0, r.Y0+4, r.Y0+min(120, r.H()/2), in); h > 0 && h-r.Y0+1 >= 14 {
 			// A band thinner than 14 px is a border line, not a header.
 			headerRect = Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: h + 1}
 			conf = 0.85
@@ -2131,6 +2131,38 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		r := Rect{X0: max(0, c.Rect.X0*step-8), Y0: max(0, c.Rect.Y0*step-8), X1: min(obs.W, c.Rect.X1*step+8), Y1: min(obs.H, c.Rect.Y1*step+8)}
 		if r.W() < 120 || r.H() < 80 || c.Area < 6 {
 			continue
+		}
+		// Tighten to the thing itself: the coarse grid overshoots by up to a
+		// cell; rows and columns that are desktop are trimmed.
+		rowBG := func(y int) bool {
+			hits := 0
+			for i := 0; i < 12; i++ {
+				if dist(px.At(r.X0+(2*i+1)*r.W()/24, y), bg) <= 40 {
+					hits++
+				}
+			}
+			return hits >= 10
+		}
+		colBG := func(x int) bool {
+			hits := 0
+			for i := 0; i < 12; i++ {
+				if dist(px.At(x, r.Y0+(2*i+1)*r.H()/24), bg) <= 40 {
+					hits++
+				}
+			}
+			return hits >= 10
+		}
+		for r.H() > 40 && rowBG(r.Y0) {
+			r.Y0++
+		}
+		for r.H() > 40 && rowBG(r.Y1-1) {
+			r.Y1--
+		}
+		for r.W() > 60 && colBG(r.X0) {
+			r.X0++
+		}
+		for r.W() > 60 && colBG(r.X1-1) {
+			r.X1--
 		}
 		density := float64(c.Area) / float64(max(1, (c.Rect.X1-c.Rect.X0)*(c.Rect.Y1-c.Rect.Y0)))
 		// Panels and docks are strips at the screen's edges, not windows —
