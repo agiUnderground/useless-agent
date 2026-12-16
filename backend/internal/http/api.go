@@ -515,8 +515,22 @@ func DisposableCreateHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Which desktop the copy has: the backend image built for it. Only the
+	// desktops known here are named; anything else means the template's own.
+	var body struct {
+		Desktop string `json:"desktop"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	image := ""
+	switch strings.ToLower(strings.TrimSpace(body.Desktop)) {
+	case "kde", "plasma", "kde plasma":
+		image = os.Getenv("DISPOSABLE_KDE_IMAGE")
+		if image == "" {
+			image = "useless-agent-backend-kde:latest"
+		}
+	}
 
-	c, err := disposables.Create(r.Context(), user.ID, seed)
+	c, err := disposables.Create(r.Context(), user.ID, seed, image)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, "Could not create container: "+err.Error())
 		return

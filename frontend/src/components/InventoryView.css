@@ -570,3 +570,18 @@
 .inventory-error-banner {
   margin-bottom: 16px;
 }
+
+/** Desktop choice for a disposable container (Xfce, KDE Plasma). */
+.inventory-disposable-desktop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.inventory-disposable-desktop select {
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 4px;
+}

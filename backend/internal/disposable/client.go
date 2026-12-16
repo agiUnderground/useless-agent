@@ -107,17 +107,23 @@ const MaxConfigBytes = 1 << 20
 
 // Create starts a new disposable container. owner is recorded as a label.
 // seedConfig, when not empty, becomes /data/config.json of the new container.
-func (c *Client) Create(ctx context.Context, owner string, seedConfig []byte) (*Container, error) {
+// image, when not empty, is the image to create from (a backend built with
+// another desktop); empty means the template's own image.
+func (c *Client) Create(ctx context.Context, owner string, seedConfig []byte, image string) (*Container, error) {
 	if !c.Configured() {
 		return nil, ErrNotConfigured
 	}
 	if len(seedConfig) > MaxConfigBytes {
 		return nil, fmt.Errorf("config.json is too large to copy (%d bytes)", len(seedConfig))
 	}
-	body, err := json.Marshal(map[string]string{
+	req := map[string]string{
 		"owner":  owner,
 		"config": base64.StdEncoding.EncodeToString(seedConfig),
-	})
+	}
+	if image != "" {
+		req["image"] = image // the same app built with another desktop
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}

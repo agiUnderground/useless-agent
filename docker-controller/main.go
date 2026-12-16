@@ -1,7 +1,7 @@
 // uagent docker-controller: the only service allowed to talk to Docker.
 //
 // It exposes a deliberately tiny API: create a disposable copy of the
-// backend container, and destroy one by id. Callers cannot choose an image,
+// backend container, and destroy one by id. Callers may choose another image of the same app (a backend built with another desktop),
 // a command, mounts or any other Docker parameter. The only per-container
 // input is the content of the config.json the copy starts with. It speaks
 // the Docker Engine API over the local unix socket, so no Docker CLI is needed.
@@ -264,6 +264,21 @@ func (c *dockerClient) remove(id string) error {
 
 func (c *dockerClient) removeVolume(name string) error {
 	return c.do("DELETE", "/volumes/"+name, nil, nil)
+}
+
+// validImageRef accepts a Docker image reference (optionally registry host
+// and path, then repository, optionally :tag): nothing that could be read
+// as a flag, a path on the host, or a shell anything.
+func validImageRef(ref string) bool {
+	if ref == "" || len(ref) > 256 {
+		return false
+	}
+	for _, c := range ref {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("_.:/-@", c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // chooseImage picks the image a disposable copy is created from.
@@ -579,6 +594,7 @@ func handleCreate(d *dockerClient) apiHandler {
 		var req struct {
 			Owner  string `json:"owner"`
 			Config string `json:"config"`
+			Image  string `json:"image"` // optional: another image of the same app (another desktop)
 		}
 		// base64 of the config plus overhead
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxConfigBytes)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -605,6 +621,14 @@ func handleCreate(d *dockerClient) apiHandler {
 		image, err := chooseImage(src, d.imageExists)
 		if err != nil {
 			return err
+		}
+		// The caller may ask for another image of the same app — the backend
+		// built with another desktop (Xfce, KDE). Only an image the daemon
+		// knows is used; anything else falls back to the template's.
+		if want := strings.TrimSpace(req.Image); want != "" && validImageRef(want) && d.imageExists(want) {
+			image = want
+		} else if want != "" {
+			log.Printf("image %q is not available; creating from the template's image instead", want)
 		}
 
 		// Copy-on-write: same image (shared read-only layers) plus a thin

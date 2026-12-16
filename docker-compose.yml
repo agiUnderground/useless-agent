@@ -34,6 +34,20 @@ services:
     depends_on:
       - docker-controller
 
+  # The same backend with a KDE Plasma desktop, for disposable containers
+  # ("Desktop: KDE Plasma" in the inventory). Built on demand:
+  #   docker compose --profile kde build backend-kde
+  backend-kde:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.kde
+    image: useless-agent-backend-kde:latest
+    environment:
+      - DESKTOP=kde
+      - DISPLAY=:2
+    profiles:
+      - kde
+
   # Only this service can talk to Docker. It offers exactly two operations:
   # start a disposable copy of the `backend` container, and destroy one.
   # Nothing needs to be configured: the shared token with the backend is

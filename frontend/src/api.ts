@@ -245,8 +245,12 @@ export const api = {
    * Starts a disposable copy of the backend container and returns the new
    * inventory row pointing at its IP. Deleting that row destroys it.
    */
-  createDisposableContainer(token: string) {
-    return apiFetch<InventoryServer>('/api/inventory/disposable', token, { method: 'POST' });
+  createDisposableContainer(token: string, desktop: 'xfce' | 'kde' = 'xfce') {
+    return apiFetch<InventoryServer>('/api/inventory/disposable', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ desktop }),
+    });
   },
   /**
    * Uploads a finished session recording. The backend stores it under

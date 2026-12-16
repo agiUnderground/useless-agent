@@ -546,9 +546,9 @@ const App: React.FC = () => {
     setInventory((prev) => [created, ...prev]);
   };
 
-  const handleCreateDisposable = async () => {
+  const handleCreateDisposable = async (desktop: 'xfce' | 'kde' = 'xfce') => {
     if (!auth) return;
-    const created = await api.createDisposableContainer(auth.token);
+    const created = await api.createDisposableContainer(auth.token, desktop);
     setInventory((prev) => [created, ...prev]);
   };
 

@@ -94,8 +94,12 @@ XVFB_PID=$!\n\
 # Wait for Xvfb to start\n\
 sleep 3\n\
 \n\
-# Start XFCE in background\n\
-DISPLAY=:2 ARTIFACTS_DIR="${ARTIFACTS_DIR:-/data/artifacts}" startxfce4 &\n\
+# Start the desktop in background (Xfce by default, KDE Plasma when DESKTOP=kde)\n\
+if [ "${DESKTOP:-xfce}" = "kde" ]; then\n\
+  DISPLAY=:2 ARTIFACTS_DIR="${ARTIFACTS_DIR:-/data/artifacts}" startplasma-x11 &\n\
+else\n\
+  DISPLAY=:2 ARTIFACTS_DIR="${ARTIFACTS_DIR:-/data/artifacts}" startxfce4 &\n\
+fi\n\
 XFCE_PID=$!\n\
 \n\
 # Wait for XFCE to start\n\

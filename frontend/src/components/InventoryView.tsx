@@ -7,7 +7,7 @@ interface InventoryViewProps {
   servers: InventoryServer[];
   /** True only when the backend can create disposable containers (docker compose). */
   disposableAvailable: boolean;
-  onCreateDisposable: () => Promise<void>;
+  onCreateDisposable: (desktop: 'xfce' | 'kde') => Promise<void>;
   onAddServer: (payload: { name: string; ip: string; description: string }) => Promise<void>;
   onUpdateServer: (id: string, payload: { name: string; ip: string; description: string }) => Promise<void>;
   onDeleteServer: (id: string) => Promise<void>;
@@ -73,6 +73,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
 }) => {
   const [filter, setFilter] = useState('');
   const [creatingDisposable, setCreatingDisposable] = useState(false);
+  const [disposableDesktop, setDisposableDesktop] = useState<'xfce' | 'kde'>('xfce');
   // Inventory rows whose container is being destroyed right now. They stay
   // visible but greyed out and ignore clicks until the request finishes.
   const [destroyingIds, setDestroyingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -148,7 +149,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({
     setCreatingDisposable(true);
     setError(null);
     try {
-      await onCreateDisposable();
+      await onCreateDisposable(disposableDesktop);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create container');
     } finally {
@@ -205,6 +206,17 @@ const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
 
           <div className="inventory-header-actions">
+            <label className="inventory-disposable-desktop" title="Which Linux desktop the disposable container has">
+              <span>Desktop</span>
+              <select
+                value={disposableDesktop}
+                onChange={(e) => setDisposableDesktop(e.target.value as 'xfce' | 'kde')}
+                disabled={creatingDisposable}
+              >
+                <option value="xfce">Xfce</option>
+                <option value="kde">KDE Plasma</option>
+              </select>
+            </label>
             <button
               type="button"
               className="inventory-secondary-btn inventory-disposable-btn"
