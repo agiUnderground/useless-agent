@@ -1355,12 +1355,15 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 	if s := scope.Space; s != nil {
 		_ = s.ensureEvidence(ctx, obs, "desktop.panel", 0)
 	}
-	// A panel is a band at the screen's edge, not a window's header: when
-	// the "header" is a panel, the thing is no window.
-	for _, pn := range obs.Evidence("desktop.panel") {
-		if pn.Rect.Intersection(r).Area()*10 >= r.Area()*7 && pn.Rect.W() >= obs.W/2 {
-			return nil, nil
+	// A panel is a band at the screen's edge, not a window's header: the
+	// check is made on the header band once found (below).
+	panelBand := func(h Rect) bool {
+		for _, pn := range obs.Evidence("desktop.panel") {
+			if pn.Rect.Intersection(h).Area()*10 >= h.Area()*7 && pn.Rect.W() >= obs.W/2 {
+				return true
+			}
 		}
+		return false
 	}
 	if r.W() < 80 || r.H() < 50 {
 		return nil, nil
@@ -1408,6 +1411,9 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 			headerRect = Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: h + 1}
 			conf = 0.85
 		}
+	}
+	if !headerRect.Empty() && panelBand(headerRect) {
+		return nil, nil
 	}
 	// A header above the window area: the regions prober usually finds only
 	// the body (the header is another color).
@@ -1806,6 +1812,10 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			if refined := px.RefineForeground(inner.Pad(6), desktop, step); !refined.Empty() {
 				r = refined
 			}
+		}
+		if r.Y0 <= 2 && r.W() >= obs.W*6/10 {
+			// Windows sit under the panel, not on top of the screen's edge.
+			continue
 		}
 		out = append(out, &Evidence{ConceptID: "desktop.window", ProberID: p.ID(), Conf: 0.55, Rect: r, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.9, "source": "framed region", "hollow": hollow, "lines": len(lines), "color": hexColor(desktop)}})
