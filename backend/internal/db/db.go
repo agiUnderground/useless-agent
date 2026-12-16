@@ -579,7 +579,7 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 		}
 		ws.Selection = decodeWorkspaceSelection(selection)
 		if ws.FPS <= 0 {
-			ws.FPS = 5
+			ws.FPS = 1
 		}
 		ws.IsDefault = isDef != 0
 		ws.Sessions = make([]WorkspaceSession, 0)
@@ -595,14 +595,14 @@ func ListWorkspaces(userID string) ([]WorkspaceWithState, error) {
 			ID:        newID("ws"),
 			Name:      "Default",
 			IsDefault: true,
-			FPS:       5,
+			FPS:       1,
 			CreatedAt: now,
 			UpdatedAt: now,
 			Sessions:  make([]WorkspaceSession, 0),
 			Tasks:     make([]WorkspaceTask, 0),
 		}
 		if _, err := conn.Exec(
-			`INSERT INTO workspaces (id, user_id, name, is_default, fps, token_usage, network_usage, created_at, updated_at) VALUES (?, ?, 'Default', 1, 5, 0, 0, ?, ?)`,
+			`INSERT INTO workspaces (id, user_id, name, is_default, fps, token_usage, network_usage, created_at, updated_at) VALUES (?, ?, 'Default', 1, 1, 0, 0, ?, ?)`,
 			ws.ID, userID, now, now,
 		); err != nil {
 			return nil, err
@@ -692,14 +692,14 @@ func CreateWorkspace(userID, name string) (*WorkspaceWithState, error) {
 		ID:        newID("ws"),
 		Name:      name,
 		IsDefault: false,
-		FPS:       5,
+		FPS:       1,
 		CreatedAt: now,
 		UpdatedAt: now,
 		Sessions:  make([]WorkspaceSession, 0),
 		Tasks:     make([]WorkspaceTask, 0),
 	}
 	if _, err := conn.Exec(
-		`INSERT INTO workspaces (id, user_id, name, is_default, fps, token_usage, network_usage, created_at, updated_at) VALUES (?, ?, ?, 0, 5, 0, 0, ?, ?)`,
+		`INSERT INTO workspaces (id, user_id, name, is_default, fps, token_usage, network_usage, created_at, updated_at) VALUES (?, ?, ?, 0, 1, 0, 0, ?, ?)`,
 		ws.ID, userID, ws.Name, now, now,
 	); err != nil {
 		return nil, err
@@ -759,7 +759,7 @@ func SaveWorkspaceState(userID, workspaceID string, sessions []WorkspaceSession,
 		return err
 	}
 	if fps <= 0 {
-		fps = 5
+		fps = 1
 	}
 
 	var exists int
