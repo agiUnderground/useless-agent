@@ -274,7 +274,11 @@ func (c *dockerClient) removeVolume(name string) error {
 // honours DESKTOP=kde. The context is empty — everything is in the file.
 const kdeDockerfile = `FROM %s
 USER root
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+# falkon's postinst links its spell-check dictionaries into /usr/share/qt5/,
+# which does not exist when only Qt6 is installed (falkon is Qt6 now): ln
+# fails and dpkg aborts the whole install. The directory is created first.
+RUN mkdir -p /usr/share/qt5 && \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       kde-plasma-desktop konsole dolphin kate falkon \
     && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 ENV DESKTOP=kde DISPLAY=:2
