@@ -542,30 +542,31 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
         onKeyDown={handleKeyDown}
       />
       
+      {/* Voice input and Send, side by side: the microphone sits left of Send */}
+      <div className={`chat-send-row ${userAssistActive ? 'user-assist-active' : ''}`}>
       {/* Voice input: speak instead of type (left of Send) */}
-      {speechSupported && (
+        {speechSupported && (
         <button
           type="button"
           className={`control-button mic-button ${listening ? 'is-listening' : ''} ${userAssistActive ? 'user-assist-active' : ''}`}
           id="llmMicButton"
-          style={{ marginTop: '10px' }}
           onClick={listening ? stopListening : startListening}
           title={listening ? 'Stop listening' : 'Speak: each finished sentence is sent as a task while you talk'}
           aria-pressed={listening}
         >
           {listening ? '⏹' : '🎙'}
         </button>
-      )}
+        )}
 
       {/* Send button */}
-      <button
-        className={`control-button ${userAssistActive ? 'user-assist-active' : ''}`}
+        <button
+          className={`control-button ${userAssistActive ? 'user-assist-active' : ''}`}
         id="llmSendButton"
-        style={{ marginTop: '10px' }}
-        onClick={() => handleSubmit()}
-      >
-        Send
-      </button>
+          onClick={() => handleSubmit()}
+        >
+          Send
+        </button>
+      </div>
     </fieldset>
   );
 };

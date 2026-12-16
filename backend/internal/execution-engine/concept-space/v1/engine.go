@@ -159,6 +159,8 @@ type Actuator interface {
 	Scroll(ctx context.Context, x, y, amount int) error
 	DragTo(ctx context.Context, x, y, toX, toY int) error
 	Run(ctx context.Context, command string) error
+	// RunSync runs a command to completion and reports a non-zero exit as an error.
+	RunSync(ctx context.Context, command string) error
 }
 
 // HostActuator performs primitive actions through robotgo and the shell.
@@ -229,6 +231,22 @@ func (HostActuator) Scroll(ctx context.Context, x, y, amount int) error {
 func (HostActuator) DragTo(ctx context.Context, x, y, toX, toY int) error {
 	mouseTo(x, y)
 	return robotgo.DragSmooth(toX, toY)
+}
+
+// RunSync runs a command to completion (for commands whose success is their
+// exit status: making a folder, installing a package).
+func (HostActuator) RunSync(ctx context.Context, command string) error {
+	sessionEnvOnce.Do(func() {
+		if addr := sessionBusAddress(); addr != "" {
+			_ = os.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
+		}
+	})
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Env = append(os.Environ(), "DISPLAY="+*config.Display)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %v: %s", command, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // sessionEnvOnce caches the session bus of the desktop session once found.
@@ -437,6 +455,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	// Closing everything there is.
 	switch res.ActionID {
+	case "act.close":
+		// "close" with nothing named: everything there is to close.
+		if actOn == "display" || actOn == "desktop" {
+			return r.closeAll(ctx, res, false, false)
+		}
 	case "act.close-all", "act.close-others":
 		return r.closeAll(ctx, res, false, res.ActionID == "act.close-others")
 	case "act.minimize-all", "act.show-desktop":
@@ -1377,7 +1400,11 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		} else if cmd == "" {
 			actErr = fmt.Errorf("no command to run")
 		} else if host, _ := params["host"].(bool); host {
-			actErr = r.deps.Actuator.Run(ctx, cmd)
+			if params["verify"] == "exit" {
+				actErr = r.deps.Actuator.RunSync(ctx, cmd)
+			} else {
+				actErr = r.deps.Actuator.Run(ctx, cmd)
+			}
 		} else {
 			// Typed where the desktop runs commands: its field has the focus.
 			if actErr = r.deps.Actuator.TypeText(ctx, cmd); actErr == nil {
@@ -1385,13 +1412,34 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 			}
 		}
 		payload = map[string]interface{}{"action": "runCommand", "actionSequenceId": 3, "inputString": cmd}
+		if params["verify"] == "exit" {
+			payload["exitOk"] = actErr == nil
+		}
 	case "act.type":
 		text, _ := res.Params["text"].(string)
 		if t, _ := params["text"].(string); t != "" {
 			text = t
 		}
+		if name, _ := res.Params["name"].(string); name != "" && text == "" {
+			text = name // the name of the thing being created
+		}
 		if text == "" {
 			actErr = fmt.Errorf("nothing to type was said")
+		} else if key, _ := params["key"].(string); key != "" {
+			// A way that opens a field with a key (Ctrl+Shift+N), then types.
+			if k, m, ok := normalizeKey(key); ok {
+				actErr = r.deps.Actuator.TapKey(ctx, k, m)
+			} else {
+				actErr = fmt.Errorf("unknown key %q", key)
+			}
+			if actErr == nil {
+				sleepCtx(ctx, 350*time.Millisecond)
+				if actErr = r.deps.Actuator.TypeText(ctx, text); actErr == nil {
+					if enter, _ := params["enter"].(bool); enter {
+						actErr = r.deps.Actuator.TapKey(ctx, "enter", nil)
+					}
+				}
+			}
 		} else if err := r.deps.Actuator.Click(ctx, cx, cy); err == nil {
 			actErr = r.deps.Actuator.TypeText(ctx, text)
 		} else {
@@ -1435,6 +1483,17 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	} else {
 		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s at (%d,%d)", plan.Goal, plan.Primitive, cx, cy))
 	}
+	if actErr == nil && plan.Params["thenType"] == "name" {
+		// A control that opens a name field (New Folder): the name goes in.
+		name, _ := res.Params["name"].(string)
+		if name == "" {
+			name = "New Folder"
+		}
+		sleepCtx(ctx, 350*time.Millisecond)
+		if actErr = r.deps.Actuator.TypeText(ctx, name); actErr == nil {
+			actErr = r.deps.Actuator.TapKey(ctx, "enter", nil)
+		}
+	}
 	if actErr != nil {
 		att.Outcome = "error"
 		att.Note = actErr.Error()
@@ -1448,6 +1507,13 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	actStart = time.Now()
 
 	exps := r.expectations(res, plan, inst)
+	if plan.Primitive == "act.run" && plan.Params["verify"] == "exit" {
+		// The command's exit status is the confirmation.
+		exps = []*ExpectationState{{ConceptID: "change", ConceptName: "command succeeded", MinMs: 0, MaxMs: 500}}
+		if c, ok := r.s.graph.Get("change"); ok {
+			exps[0].ConceptName = c.Name + " (command exited 0)"
+		}
+	}
 	r.ep.Expectations = exps
 	r.setPhase(PhaseVerify)
 	var names []string

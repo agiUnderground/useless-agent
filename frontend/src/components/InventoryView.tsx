@@ -206,17 +206,22 @@ const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
 
           <div className="inventory-header-actions">
-            <label className="inventory-disposable-desktop" title="Which Linux desktop the disposable container has">
-              <span>Desktop</span>
-              <select
-                value={disposableDesktop}
-                onChange={(e) => setDisposableDesktop(e.target.value as 'xfce' | 'kde')}
-                disabled={creatingDisposable}
-              >
-                <option value="xfce">Xfce</option>
-                <option value="kde">KDE Plasma</option>
-              </select>
-            </label>
+            <div className="inventory-desktop-toggle" role="radiogroup" aria-label="Desktop of the disposable container">
+              {(['xfce', 'kde'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  role="radio"
+                  aria-checked={disposableDesktop === d}
+                  className={`inventory-desktop-toggle-btn ${disposableDesktop === d ? 'is-active' : ''}`}
+                  disabled={creatingDisposable}
+                  onClick={() => setDisposableDesktop(d)}
+                  title={d === 'xfce' ? 'Xfce — light, the default desktop' : 'KDE Plasma — the other desktop the backend is built with'}
+                >
+                  {d === 'xfce' ? 'Xfce' : 'KDE'}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className="inventory-secondary-btn inventory-disposable-btn"

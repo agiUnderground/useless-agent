@@ -552,6 +552,13 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			params["mods"] = mods
 		}
 	}
+	// "make the background black" is setting, not creating: when the thing
+	// cannot be made but can be set, the goal is set.
+	if actionID == "act.create" && target != nil && !affords(g, target.ID, "act.create") && affords(g, target.ID, "act.set") {
+		if c, ok := g.Get("act.set"); ok {
+			actionID, actionName = c.ID, c.Name
+		}
+	}
 	// A property request ("change the background to orange"): the value is
 	// a property concept named in the request (a color, a state); the
 	// property is its kind in the graph (color, state).
@@ -612,6 +619,26 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			params["text"] = q
 		} else if len(leftovers) > 0 {
 			params["text"] = strings.Join(leftovers, " ")
+		}
+	}
+	if actionID == "act.create" {
+		// The name of the thing to make: a quoted name, or "called X",
+		// or "named X"; without one the file manager's default is kept.
+		name := ""
+		if q := QuotedText(text); q != "" {
+			name = q
+		} else {
+			for i, w := range tokens {
+				if (w == "called" || w == "named") && i+1 < len(tokens) {
+					name = strings.Join(tokens[i+1:], " ")
+				}
+			}
+		}
+		if name != "" {
+			params["name"] = name
+			for _, w := range append([]string{"called", "named"}, Tokenize(name)...) {
+				delete(params, w)
+			}
 		}
 	}
 

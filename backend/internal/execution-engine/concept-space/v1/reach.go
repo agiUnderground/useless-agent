@@ -270,10 +270,20 @@ func (r *Runner) fillCommand(res *Resolution, cmd string) (string, error) {
 	if res.ActionID == "act.set" {
 		target = res.ConceptID
 	}
-	if c, ok := r.s.graph.Get(target); ok && strings.Contains(cmd, "{name}") {
-		name := strings.ToLower(c.Name)
-		if strings.ContainsAny(name, " ") {
-			name = strings.ToLower(shortName(c.ID))
+	if strings.Contains(cmd, "{name}") {
+		// The name the request gave, else the thing's own name (a program
+		// installed under its name).
+		name, _ := res.Params["name"].(string)
+		if name == "" {
+			if c, ok := r.s.graph.Get(target); ok {
+				name = strings.ToLower(c.Name)
+				if strings.ContainsAny(name, " ") {
+					name = strings.ToLower(shortName(c.ID))
+				}
+			}
+		}
+		if strings.ContainsAny(name, "\"'`$;&|<>") {
+			return "", fmt.Errorf("not a usable name: %q", name)
 		}
 		cmd = strings.ReplaceAll(cmd, "{name}", name)
 	}
@@ -294,6 +304,7 @@ func (r *Runner) fillCommand(res *Resolution, cmd string) (string, error) {
 	if strings.Contains(cmd, "{color}") || strings.Contains(cmd, "{image}") {
 		return "", fmt.Errorf("the request names no color for the command")
 	}
+
 	return cmd, nil
 }
 

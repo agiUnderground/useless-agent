@@ -882,7 +882,7 @@ func seedDesktopWorld(g *Graph) {
 	add("act.double-click", "double click", "click twice quickly", KindAction, aliases("double click", "double-click"))
 	add("act.drag", "drag", "press, move and release to carry something to a new place", KindAction, aliases("drag", "drop", "reposition"))
 	add("act.scroll", "scroll", "turn the mouse wheel to see more", KindAction, aliases("scroll", "swipe"))
-	add("act.set", "set", "put something into a state, or give it a property value (a color, a size…)", KindAction, aliases("set", "change", "make", "turn"))
+	add("act.set", "set", "put something into a state, or give it a property value (a color, a size…)", KindAction, aliases("set", "change", "turn"))
 	for _, id := range []string{"act.open", "act.close", "act.minimize", "act.maximize", "act.right-click", "act.double-click", "act.drag", "act.scroll", "act.set"} {
 		e(id, "action", RelIsA, 1.0, nil)
 	}

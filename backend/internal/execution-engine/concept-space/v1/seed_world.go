@@ -678,7 +678,7 @@ func seedTheWorld(g *Graph) {
 		{"act.update", "update", "update,refresh packages,update package list", "bring the list of packages up to date", ""},
 		{"act.upgrade", "upgrade", "upgrade,update system,update all packages,upgrade packages,system update", "install the newer versions of packages", "medium"},
 		{"act.search", "search", "search,look for,find,find out,google,lookup,look up", "look for information or a thing", ""},
-		{"act.create", "create", "create,make,new,new file,new folder,mkfile,mkdir,touch", "bring something into existence", ""},
+		{"act.create", "create", "create,make,new,new file,new folder,mkfile,mkdir,touch,add", "bring something into existence", ""},
 		{"act.compress", "compress", "compress,archive,zip,pack,bundle up", "put files into an archive", ""},
 		{"act.extract", "extract", "extract,unzip,unpack,unarchive,decompress", "take files out of an archive", ""},
 		{"act.mount", "mount", "mount,attach,connect disk", "make a file system available", ""},
@@ -760,6 +760,18 @@ func seedTheWorld(g *Graph) {
 		}
 	}
 	e("act.close-all", "action", RelIsA, 1.0, nil)
+	// Creating: a folder is made with the file manager's own "new folder"
+	// (its button, or Ctrl+Shift+N then the name), or with a command.
+	e("folder", "act.create", RelAffords, 0.95, nil)
+	e("file", "act.create", RelAffords, 0.8, nil)
+	e("act.create", "act.click", RelMeans, 0.8, map[string]any{"scope": "folder", "target": "fm.new-folder-button", "requires": "desktop.file-manager", "thenType": "name", "note": "the file manager's New Folder button, then the name"})
+	e("act.create", "act.type", RelMeans, 0.75, map[string]any{"scope": "folder", "key": "ctrl+shift+n", "enter": true, "requires": "desktop.file-manager", "note": "Ctrl+Shift+N makes a folder in the file manager, then the name is typed"})
+	e("act.create", "act.run", RelMeans, 0.7, map[string]any{"scope": "folder", "host": true, "command": true, "verify": "exit", "cmd": "mkdir -p -- {name}", "note": "a folder is made with mkdir"})
+	cmd("folder", "mkdir -p -- {name}", 0.9, "")
+	e("act.create", "act.run", RelMeans, 0.7, map[string]any{"scope": "file", "host": true, "command": true, "verify": "exit", "cmd": "touch -- {name}", "note": "an empty file is made with touch"})
+	cmd("file", "touch -- {name}", 0.8, "")
+	e("folder", "desktop.window", RelExpect, 0.0, nil)
+
 	e("desktop", "act.close-all", RelAffords, 0.9, nil)
 	e("program", "act.close-all", RelAffords, 0.7, nil)
 	e("act.close-all", "desktop.window", RelExpect, 0.9, map[string]any{"after": []string{"act.close-all"}, "gone": true, "minMs": 100, "maxMs": 6000})

@@ -379,6 +379,7 @@ func (a *fakeActuator) DragTo(ctx context.Context, x, y, toX, toY int) error {
 	}
 	return a.err
 }
+func (a *fakeActuator) RunSync(ctx context.Context, command string) error { return a.Run(ctx, command) }
 func (a *fakeActuator) Run(ctx context.Context, command string) error {
 	a.commands = append(a.commands, command)
 	if a.advance != nil {

@@ -488,3 +488,18 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+
+/** Voice input left of Send, on one row. */
+.chat-send-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.chat-send-row .control-button {
+  margin-top: 0;
+}
+.chat-send-row .control-button:last-child {
+  margin-left: 0;
+}
