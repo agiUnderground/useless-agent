@@ -2223,6 +2223,7 @@ const WorkspaceApp: React.FC<WorkspaceAppProps> = ({
         selectedSessionId={selectedSessionId}
         selectedSessionIp={selectedSessionId ? (sessions.find(s => s.id === selectedSessionId)?.ip || null) : null}
         tasks={tasks}
+        selectedEngineName={selectedEngineName}
       />
       
       {/* Toast notification container */}

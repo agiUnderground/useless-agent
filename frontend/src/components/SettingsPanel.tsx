@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { CONFIG } from '../config';
+import ConceptSpacePanel from './ConceptSpacePanel';
+import { CSSnapshot, CSEpisodeRecord, isConceptSpaceEngine, normalizeSnapshot, normalizeState } from '../conceptSpace';
 import './SettingsPanel.css';
 
 interface SettingsPanelProps {
@@ -12,6 +14,8 @@ interface SettingsPanelProps {
   selectedSessionId?: string | null;
   selectedSessionIp?: string | null;
   tasks?: Array<{ id: string; status: string; message: string; sessionId?: string; sequenceNumber?: number }>;
+  /** Name of the execution engine currently selected in the chat section. */
+  selectedEngineName?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +346,14 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onTabChange: externalOnTabChange,
   selectedSessionId,
   selectedSessionIp,
+  selectedEngineName,
   tasks: _tasks = []
 }) => {
+  const conceptSpace = isConceptSpaceEngine(selectedEngineName);
+  const [conceptSnapshot, setConceptSnapshot] = useState<CSSnapshot | null>(null);
+  const [conceptEpisodes, setConceptEpisodes] = useState<CSEpisodeRecord[]>([]);
+  const [conceptError, setConceptError] = useState<string | null>(null);
+  const [conceptBusy, setConceptBusy] = useState(false);
   const [internalActiveTab, setInternalActiveTab] = useState('execution');
   const activeTab = externalActiveTab || internalActiveTab;
 
@@ -374,6 +384,9 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setExecutionEngineState(EMPTY_EXECUTION_STATE);
     setFollowLive(true);
     setIsLoading(false);
+    setConceptSnapshot(null);
+    setConceptEpisodes([]);
+    setConceptError(null);
   }
 
   useEffect(() => {
@@ -425,6 +438,54 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [isOpen, activeTab, selectedSessionId, selectedSessionIp]);
 
   // -------------------------------------------------------------------------
+  // Concept space: initial state fetch (session-scoped)
+  // -------------------------------------------------------------------------
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'execution' || !conceptSpace) return;
+    const targetHost = selectedSessionIp || selectedSessionId;
+    if (!targetHost) return;
+    const controller = new AbortController();
+    fetch(CONFIG.getHttpUrl(targetHost, '/concept-space/state'), { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) throw new Error(`Failed to fetch concept space state: ${response.status}`);
+        return response.json();
+      })
+      .then((data: any) => {
+        if (controller.signal.aborted) return;
+        const state = normalizeState(data);
+        setConceptSnapshot(prev => prev && prev.updatedAt >= state.snapshot.updatedAt ? prev : state.snapshot);
+        setConceptEpisodes(state.episodes);
+        setConceptError(null);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || (error as Error)?.name === 'AbortError') return;
+        setConceptError((error as Error)?.message ?? 'concept space unavailable');
+      });
+    return () => controller.abort();
+  }, [isOpen, activeTab, conceptSpace, selectedSessionId, selectedSessionIp, selectedEngineName]);
+
+  const handleConceptObserve = useCallback(() => {
+    const targetHost = selectedSessionIp || selectedSessionId;
+    if (!targetHost) return;
+    setConceptBusy(true);
+    fetch(CONFIG.getHttpUrl(targetHost, '/concept-space/observe'), { method: 'POST' })
+      .then(async response => {
+        if (!response.ok) {
+          const text = await response.text().catch(() => response.statusText);
+          throw new Error(text || `HTTP ${response.status}`);
+        }
+        return response.json();
+      })
+      .then((data: any) => {
+        if (data?.snapshot?.engine || data?.engine) setConceptSnapshot(normalizeSnapshot(data.snapshot ?? data));
+        setConceptError(null);
+      })
+      .catch((error: unknown) => setConceptError((error as Error)?.message ?? 'observe failed'))
+      .finally(() => setConceptBusy(false));
+  }, [selectedSessionId, selectedSessionIp]);
+
+  // -------------------------------------------------------------------------
   // Real-time WebSocket updates (session-scoped, functional setState only)
   // -------------------------------------------------------------------------
 
@@ -443,6 +504,13 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (eventType === 'executionEngineUpdate') {
       eventType = String(raw.updateType ?? '');
       payload = raw.data ?? {};
+    }
+
+    if (eventType === 'conceptSpace') {
+      // Concept space snapshots replace each other wholesale.
+      const next = normalizeSnapshot(payload);
+      setConceptSnapshot(prev => (prev && prev.updatedAt > next.updatedAt ? prev : next));
+      return;
     }
 
     setExecutionEngineState(prev => {
@@ -856,7 +924,20 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               )}
 
-              {renderTimeline()}
+              {conceptSpace ? (
+                <ConceptSpacePanel
+                  sessionId={selectedSessionId}
+                  sessionIp={selectedSessionIp}
+                  isOpen={isOpen}
+                  snapshot={conceptSnapshot}
+                  episodes={conceptEpisodes}
+                  error={conceptError}
+                  busy={conceptBusy}
+                  onObserve={handleConceptObserve}
+                />
+              ) : (
+                renderTimeline()
+              )}
             </div>
           </div>
 

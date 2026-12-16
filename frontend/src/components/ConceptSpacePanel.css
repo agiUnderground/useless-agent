@@ -1,0 +1,269 @@
+/* Concept space panel (Settings > Execution engine tab) */
+
+.cs-root {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 30px 24px 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.cs-root ::-webkit-scrollbar { width: 8px; }
+.cs-root ::-webkit-scrollbar-track { background: #191c20; border-radius: 3px; }
+.cs-root ::-webkit-scrollbar-thumb { background: #3a404b; border-radius: 3px; }
+.cs-root ::-webkit-scrollbar-thumb:hover { background: #5f6772; }
+
+.cs-root span { margin: 0; color: inherit; font-size: 11px !important; font-weight: normal !important; text-transform: none; letter-spacing: normal; }
+.cs-root .cs-muted { color: rgba(255, 255, 255, 0.45) !important; font-size: 10px !important; }
+.cs-root .cs-label { color: rgba(255, 255, 255, 0.42); font-size: 9px !important; letter-spacing: 0.8px !important; text-transform: uppercase !important; margin: 10px 0 4px; }
+.cs-root b { font-weight: 600; color: #fff; }
+.cs-root .is-pos { color: #5fd3a0 !important; }
+.cs-root .is-neg { color: #e5786e !important; }
+.cs-root .is-live { color: #5fd3a0 !important; animation: livePulse 2.4s ease-in-out infinite; }
+
+/* ---- Header ------------------------------------------------------------ */
+
+.cs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0 8px;
+}
+
+.cs-title { font-size: 13px !important; font-weight: 600; color: #fff; }
+
+.cs-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 3px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 10px !important;
+}
+.cs-subtitle b { color: rgba(255, 255, 255, 0.85); font-weight: 500; }
+
+.cs-btn {
+  flex: none;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 1px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.cs-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+.cs-btn:disabled { opacity: 0.5; cursor: default; }
+
+.cs-error {
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(229, 120, 110, 0.4);
+  border-radius: 3px;
+  color: #e5786e;
+  font-size: 10px;
+}
+
+.cs-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 18px;
+  align-items: start;
+}
+@media (max-width: 1100px) { .cs-columns { grid-template-columns: minmax(0, 1fr); } }
+.cs-col { min-width: 0; }
+
+/* ---- Sections ---------------------------------------------------------- */
+
+.cs-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 4px;
+}
+.cs-section > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 0 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+.cs-section > summary::-webkit-details-marker { display: none; }
+.cs-section > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 12px;
+  color: rgba(255, 255, 255, 0.4);
+  transition: transform 0.15s ease;
+}
+.cs-section[open] > summary::before { transform: rotate(90deg); }
+.cs-section > summary:hover .cs-section-name { color: #fff; }
+.cs-section-title { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.cs-section-name { color: rgba(255, 255, 255, 0.8); font-size: 11px !important; letter-spacing: 1px !important; text-transform: uppercase !important; }
+.cs-section-meta { color: rgba(255, 255, 255, 0.42); font-size: 9px !important; }
+.cs-section-body { padding: 0 0 10px 12px; }
+
+/* ---- Tags and probabilities ------------------------------------------- */
+
+.cs-tag {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+  font-size: 9px !important;
+  letter-spacing: 0.6px !important;
+  text-transform: uppercase !important;
+  color: rgba(255, 255, 255, 0.6) !important;
+  line-height: 15px;
+  vertical-align: middle;
+}
+.cs-tag.is-ok { color: #5fd3a0 !important; border-color: rgba(95, 211, 160, 0.5); }
+.cs-tag.is-bad { color: #e5786e !important; border-color: rgba(229, 120, 110, 0.5); }
+.cs-tag.is-waiting { color: #ffd166 !important; border-color: rgba(255, 209, 102, 0.5); animation: livePulse 1.6s ease-in-out infinite; }
+.cs-tag.is-hard { color: #7cc0e8 !important; border-color: rgba(124, 192, 232, 0.5); }
+.cs-tag.is-neutral { color: rgba(255, 255, 255, 0.5) !important; }
+
+.cs-prob { display: inline-flex; align-items: center; gap: 6px; min-width: 120px; }
+.cs-prob-track { position: relative; flex: 1; height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; }
+.cs-prob-base { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.22); }
+.cs-prob-fill { position: absolute; top: 0; bottom: 0; left: 0; background: #5fd3a0; }
+.is-bad .cs-prob-fill, .is-rejected .cs-prob-fill { background: #e5786e; }
+.cs-prob-value { width: 34px; text-align: right; color: rgba(255, 255, 255, 0.85) !important; font-variant-numeric: tabular-nums; font-size: 10px !important; }
+
+/* ---- Chain ------------------------------------------------------------- */
+
+.cs-chain { list-style: none; margin: 4px 0 0; padding: 0; }
+.cs-chain-item { display: flex; gap: 8px; padding: 4px 0 4px 0; border-left: 2px solid transparent; padding-left: 8px; }
+.cs-chain-item.is-ok { border-left-color: rgba(95, 211, 160, 0.6); }
+.cs-chain-item.is-bad { border-left-color: rgba(229, 120, 110, 0.7); }
+.cs-chain-item.is-neutral, .cs-chain-item.is-muted { border-left-color: rgba(255, 255, 255, 0.12); opacity: 0.75; }
+.cs-chain-order { flex: none; width: 16px; color: rgba(255, 255, 255, 0.4); font-size: 10px !important; font-variant-numeric: tabular-nums; }
+.cs-chain-main { min-width: 0; flex: 1; }
+.cs-chain-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.cs-chain-relation { color: rgba(255, 255, 255, 0.45); font-size: 10px !important; }
+.cs-chain-concept { color: #fff; }
+.cs-chain-nums { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; color: rgba(255, 255, 255, 0.5); font-size: 10px !important; font-variant-numeric: tabular-nums; }
+.cs-chain-note { color: rgba(255, 255, 255, 0.38) !important; }
+.cs-chain-evidence { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 3px; }
+.cs-evidence {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(124, 192, 232, 0.1);
+  color: rgba(124, 192, 232, 0.95) !important;
+  font-size: 9px !important;
+  line-height: 15px;
+}
+.cs-chain-summary { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; color: rgba(255, 255, 255, 0.55); font-size: 10px !important; align-items: center; }
+
+/* ---- Resolution and task ---------------------------------------------- */
+
+.cs-resolution { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.cs-res-step { min-width: 90px; }
+.cs-request { color: #fff; }
+.cs-res-value { color: rgba(255, 255, 255, 0.9); }
+.cs-res-arrow { color: rgba(255, 255, 255, 0.35); }
+.cs-tokens { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.cs-token { padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; color: rgba(255, 255, 255, 0.6) !important; font-size: 9px !important; line-height: 15px; }
+.cs-outcome { margin-top: 8px; padding: 6px 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.05); }
+.cs-outcome.is-ok { border-left: 2px solid #5fd3a0; }
+.cs-outcome.is-bad { border-left: 2px solid #e5786e; }
+.cs-outcome.is-muted { border-left: 2px solid rgba(255, 255, 255, 0.3); }
+.cs-attempts { margin-top: 6px; }
+.cs-attempt { margin: 3px 0; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; padding: 4px 6px; }
+.cs-attempt > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: center; }
+.cs-attempt > summary::-webkit-details-marker { display: none; }
+.cs-attempt.is-ok { border-color: rgba(95, 211, 160, 0.35); }
+.cs-attempt.is-bad { border-color: rgba(229, 120, 110, 0.35); }
+
+/* ---- Expectations and time -------------------------------------------- */
+
+.cs-expectations { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.cs-expectation { padding: 5px 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.04); border-left: 2px solid rgba(255, 255, 255, 0.2); }
+.cs-expectation.is-ok { border-left-color: #5fd3a0; }
+.cs-expectation.is-bad { border-left-color: #e5786e; }
+.cs-expectation.is-waiting { border-left-color: #ffd166; }
+.cs-expectation-head { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; }
+.cs-expectation-window { position: relative; height: 8px; margin: 5px 0 3px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: visible; }
+.cs-window { position: absolute; top: 0; bottom: 0; background: rgba(255, 209, 102, 0.35); border-radius: 3px; }
+.cs-actual { position: absolute; top: -3px; width: 2px; height: 14px; background: #5fd3a0; }
+.is-bad .cs-actual { background: #e5786e; }
+
+.cs-timeline { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.cs-tl-row { display: grid; grid-template-columns: 52px 78px minmax(60px, 120px) 90px minmax(0, 1fr); gap: 6px; align-items: center; }
+.cs-tl-time { color: rgba(255, 255, 255, 0.4); font-size: 10px !important; font-variant-numeric: tabular-nums; }
+.cs-tl-type { font-size: 9px !important; letter-spacing: 0.5px !important; text-transform: uppercase !important; color: rgba(255, 255, 255, 0.55) !important; }
+.cs-tl-type.met, .cs-tl-type.completed { color: #5fd3a0 !important; }
+.cs-tl-type.missed, .cs-tl-type.broken { color: #e5786e !important; }
+.cs-tl-type.spike { color: #ffd166 !important; }
+.cs-tl-concept { color: rgba(255, 255, 255, 0.75); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-tl-window { position: relative; height: 8px; background: rgba(255, 255, 255, 0.06); border-radius: 3px; }
+.cs-tl-note { color: rgba(255, 255, 255, 0.5) !important; font-size: 10px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Tables ------------------------------------------------------------ */
+
+.cs-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.cs-table th { text-align: left; font-weight: normal; color: rgba(255, 255, 255, 0.4); font-size: 9px !important; letter-spacing: 0.8px !important; text-transform: uppercase !important; padding: 2px 6px 4px 0; }
+.cs-table td { padding: 3px 6px 3px 0; vertical-align: top; border-top: 1px solid rgba(255, 255, 255, 0.05); font-size: 10px !important; }
+.cs-table tbody tr { cursor: pointer; }
+.cs-table tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
+.cs-table tr.is-muted { cursor: default; }
+.cs-num { font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); white-space: nowrap; }
+.cs-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.cs-clickable { cursor: pointer; text-decoration: underline dotted rgba(255, 255, 255, 0.3); text-underline-offset: 2px; }
+.cs-clickable:hover { color: #fff; }
+
+.cs-candidates { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.cs-candidate { display: grid; grid-template-columns: 28px 130px minmax(100px, 1fr) auto; gap: 4px 10px; align-items: center; padding: 2px 4px; border-radius: 3px; }
+.cs-candidate.is-identified { background: rgba(95, 211, 160, 0.08); }
+.cs-candidate.is-rejected { background: rgba(229, 120, 110, 0.06); }
+
+/* ---- Probers, beliefs -------------------------------------------------- */
+
+.cs-prober-id { color: rgba(255, 255, 255, 0.9); }
+.cs-kind { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.5) !important; font-size: 9px !important; line-height: 14px; }
+.cs-desc { margin-top: 1px; max-width: 260px; }
+.cs-table-probers tbody tr { cursor: help; }
+.cs-table-probers tbody tr:hover { background: transparent; }
+
+/* ---- Frame and entropy ------------------------------------------------- */
+
+.cs-frame { position: relative; width: 100%; background: #000; border-radius: 3px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1); }
+.cs-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cs-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cs-box rect { fill: rgba(255, 255, 255, 0.02); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.cs-box.is-identified rect { stroke-width: 2.5; }
+.cs-box text { font-family: 'JetBrains Mono', monospace; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 3px; }
+.cs-entropy-cell { fill: #ffd166; }
+.cs-entropy-cell.is-spike { fill: #e5786e; }
+.cs-entropy { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; color: rgba(255, 255, 255, 0.5); font-size: 10px !important; }
+.cs-reads { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 4px; }
+.cs-read { padding: 0 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.05); font-size: 9px !important; line-height: 15px; }
+
+/* ---- Graph ------------------------------------------------------------- */
+
+.cs-graph { display: block; background: rgba(255, 255, 255, 0.02); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 3px; }
+.cs-gedge line { stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; }
+.cs-gedge.is-mid line { stroke: rgba(255, 255, 255, 0.32); }
+.cs-gedge.is-strong line { stroke: rgba(95, 211, 160, 0.6); stroke-width: 1.6; }
+.cs-gedge text { font-family: 'JetBrains Mono', monospace; font-size: 8px; fill: rgba(255, 255, 255, 0.4); text-anchor: middle; pointer-events: none; }
+.cs-gedge { cursor: pointer; }
+.cs-gnode { cursor: pointer; }
+.cs-gnode circle { stroke: rgba(0, 0, 0, 0.6); stroke-width: 1; }
+.cs-gnode text { font-family: 'JetBrains Mono', monospace; font-size: 9px; fill: rgba(255, 255, 255, 0.7); text-anchor: middle; pointer-events: none; }
+.cs-gnode:hover text, .cs-gnode.is-root text { fill: #fff; }
+.cs-gnode.is-root circle { stroke: #fff; stroke-width: 1.5; }
+
+/* ---- Concept detail ---------------------------------------------------- */
+
+.cs-detail { display: flex; flex-direction: column; gap: 2px; }
+.cs-detail-head { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; }
+.cs-detail-desc { color: rgba(255, 255, 255, 0.7); margin: 2px 0; }
+.cs-edges { list-style: none; margin: 2px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cs-edges li { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; }

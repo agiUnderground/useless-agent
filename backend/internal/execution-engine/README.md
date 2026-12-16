@@ -8,12 +8,24 @@ and the reporting contract; the engine owns the actual agent loop.
 
 ```
 execution-engine/
-  engine.go        # contract: Engine, Task, Info, Host capabilities, Reporter
+  engine.go        # contract: Engine, Task, Info, Host capabilities, Reporter, OptionalLLM
   registry.go      # global name/version registry and default selection
   default/
     v1/            # the Default engine, version 1
       engine.go    # observe -> plan -> act -> verify -> replan loop
       llm.go       # prompts, action schema parsing and LLM calls
+  concept-space/
+    v1/            # the Concept space engine (Probabilistic concept space), version 1
+      concept.go   # concepts, probabilistic relations, requirement chains
+      seed.go      # the seeded concept space: fundamental and desktop concepts
+      store*.go    # the graph database (embedded SQLite): catalog, learned weights, prototypes, scores
+      prober*.go   # raw-pixel probers with an instrumented, counted pixel reader
+      probe.go     # sparse sampling utilities and sequential confirmation tests
+      sentinel.go  # background entropy probing (per screen square, self-tuning)
+      eval.go      # probability-ordered requirement chain and log-odds recognition
+      engine.go    # resolve -> observe -> recognize -> act -> verify -> learn
+      resolve.go   # local request tokenizer (object concept + goal), optional LLM fallback
+      scoring.go   # prober benchmark harness for labeled screenshots
 ```
 
 Each engine gets its own directory. Every engine directory **must** contain
@@ -46,6 +58,14 @@ through `Dependencies.Reporter`:
 
 The host enforces the terminal-state contract: if an engine returns, panics, or
 exits without reporting a terminal status, the task is marked `broken`.
+
+## Engines without an LLM
+
+An engine that can run without provider credentials implements
+`executionengine.OptionalLLM` (`LLMOptional() bool`); the host then skips
+its credential check for tasks on that engine. The Concept space engine does
+this: it tokenizes the request locally into an object concept and a goal and
+uses a model only as a fallback for requests it cannot map.
 
 ## Adding a new engine
 
