@@ -290,7 +290,7 @@ RUN mkdir -p /usr/share/qt5 && \
       kde-plasma-desktop konsole dolphin kate falkon \
     && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 ENV DESKTOP=kde DISPLAY=:2
-RUN printf '%s\n' \
+RUN printf '%%s\n' \
   '#!/bin/bash' \
   'mkdir -p "${DATA_DIR:-/data}/logs" "${ARTIFACTS_DIR:-/data/artifacts}"' \
   'rm -f /tmp/.X2-lock /tmp/.X11-unix/X2' \
