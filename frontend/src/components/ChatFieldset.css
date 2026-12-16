@@ -479,13 +479,24 @@
   color: #e7e9ec;
 }
 
-/** Voice input button (left of Send): lights up while listening. */
+/** Listening: a clean red dot pulsing in the microphone button. */
 .mic-button.is-listening {
-  color: var(--accent, #e0a83a) !important;
-  animation: mic-pulse 1.2s ease-in-out infinite;
+  color: var(--foreground, #eee) !important;
+}
+.mic-dot {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #e5484d;
+  box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.55);
+  animation: mic-pulse 1.3s ease-out infinite;
 }
 @keyframes mic-pulse {
-  0%, 100% { opacity: 1; }
+  0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.55); transform: scale(1); }
+  70% { box-shadow: 0 0 0 8px rgba(229, 72, 77, 0); transform: scale(1); }
+  100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0); transform: scale(1); }
+}
   50% { opacity: 0.45; }
 }
 
@@ -500,16 +511,19 @@
 }
 .chat-send-row .control-button {
   margin-top: 0;
-  height: 38px;
 }
 .chat-send-row .mic-button {
-  flex: 0 0 38px;
-  width: 38px;
-  min-width: 38px;
+  /* As tall as Send (stretched to the row), and exactly as wide: a square. */
+  align-self: stretch;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  height: auto;
   padding: 0;
   line-height: 1;
   font-size: 16px;
   aspect-ratio: 1 / 1;
+  box-sizing: border-box;
 }
 .chat-send-row #llmSendButton {
   flex: 1 1 auto;

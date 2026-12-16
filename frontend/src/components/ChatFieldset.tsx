@@ -554,7 +554,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
           title={listening ? 'Stop listening' : 'Speak: each finished sentence is sent as a task while you talk'}
           aria-pressed={listening}
         >
-          {listening ? '⏹' : '🎙'}
+          {listening ? <span className="mic-dot" aria-hidden="true" /> : '🎙'}
         </button>
         )}
 
