@@ -36,6 +36,7 @@ func registerProbers(s *Space) {
 	r.Register(&screenProber{})
 	r.Register(&coverProber{})
 	r.Register(&lockScreenProber{})
+	r.Register(&workingAreaProber{})
 	r.Register(&launcherProber{})
 }
 
@@ -2463,6 +2464,38 @@ func (p launcherProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, 
 		out = append(out, &Evidence{ConceptID: CApplicationsButton, ProberID: p.ID(), Conf: round(clamp(0.3+0.55*pb, 0, 0.9), 2), Rect: first.Rect, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.6, "byPlace": true, "edge": pn.DetailString("edge"),
 				"posLeft": round(float64(first.Rect.X0-pn.Rect.X0)/float64(pn.Rect.W()), 3), "contentRect": first.Details["contentRect"]}})
+	}
+	return out, nil
+}
+
+// workingAreaProber proposes a file manager's working area: the part of its
+// window where the files are shown — below the toolbar, right of the sidebar,
+// above the status bar. A right-click on its empty part opens the context
+// menu, so the evidence sits where a folder is usually empty: the lower right.
+type workingAreaProber struct{}
+
+func (workingAreaProber) ID() string   { return "pixel.working-area" }
+func (workingAreaProber) Kind() string { return "pixel" }
+func (workingAreaProber) Desc() string {
+	return "The file manager's working area (below its toolbar, right of its sidebar): where a right-click opens the context menu."
+}
+func (workingAreaProber) Needs() []string { return []string{"desktop.file-manager"} }
+
+func (p workingAreaProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope Scope) ([]*Evidence, error) {
+	var out []*Evidence
+	for _, w := range obs.Evidence("desktop.file-manager") {
+		r := w.Rect.Clamp(obs.W, obs.H)
+		if r.W() < 240 || r.H() < 160 {
+			continue
+		}
+		area := Rect{X0: r.X0 + 8, Y0: r.Y0 + 100, X1: r.X1 - 8, Y1: r.Y1 - 34}.Clamp(obs.W, obs.H)
+		if area.W() < 120 || area.H() < 80 {
+			continue
+		}
+		mx, my := area.X0+area.W()/2, area.Y0+area.H()/2
+		empty := Rect{X0: mx, Y0: my, X1: area.X1, Y1: area.Y1} // files sit top-left: the lower right is free
+		out = append(out, &Evidence{ConceptID: "fm.working-area", ProberID: p.ID(), Conf: 0.75, Rect: area, At: time.Now(),
+			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "of": w.ID, "clickRect": rectDetails(empty)}})
 	}
 	return out, nil
 }

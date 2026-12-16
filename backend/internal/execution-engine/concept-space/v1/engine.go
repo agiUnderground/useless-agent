@@ -1536,6 +1536,20 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	} else {
 		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s at (%d,%d)", plan.Goal, plan.Primitive, cx, cy))
 	}
+	if actErr == nil && plan.Params["thenClick"] == "fm.new-folder-entry" {
+		// A second click follows the first: the entry its menu offers (the
+		// context menu's Create Folder), found by its name, where it opened.
+		sleepCtx(ctx, 700*time.Millisecond)
+		if obs := r.observe(ctx, false, actStart); obs != nil && ctx.Err() == nil {
+			if entry := r.recognize(ctx, "fm.new-folder-entry"); entry != nil && r.deps.Actuator != nil {
+				ex, ey := entry.Rect.Center()
+				actErr = r.deps.Actuator.Click(ctx, ex, ey)
+				r.event("act", entry.ConceptID, "", fmt.Sprintf("%s: %s chosen at (%d,%d)", plan.Goal, entry.ConceptName, ex, ey))
+			} else {
+				actErr = fmt.Errorf("no Create Folder entry in the context menu")
+			}
+		}
+	}
 	if actErr == nil && (plan.Params["thenType"] == "name" || plan.Params["thenType"] == "password") {
 		// A control that opens a name field (New Folder): the name goes in. A
 		// lock screen: the desktop's password, if it has one, then confirm.
@@ -1673,6 +1687,16 @@ func (r *Runner) expectations(res *Resolution, plan Plan, inst *Instance) []*Exp
 			}
 			if state.MinMs < 0 {
 				state.MinMs = 0
+			}
+			// Nothing is instant: the window of the look is at least as long
+			// as the thing takes to appear (a menu a moment, a browser seconds).
+			if dmin, dmax, ok := r.s.DurationMs(state.ConceptID); ok {
+				if state.MinMs < dmin {
+					state.MinMs = dmin
+				}
+				if state.MaxMs < dmax {
+					state.MaxMs = dmax
+				}
 			}
 			out = append(out, state)
 		}
@@ -2521,6 +2545,21 @@ func (s *Space) edgeView(e *Edge) *EdgeView {
 
 // AllView is the whole concept space as the catalogue the Execution engines
 // view lists: every concept and every relation, with all their metainfo.
+// DurationMs is how long a concept typically takes to appear or disappear
+// (the most specific "duration" edge on it or on its kind), in milliseconds.
+func (s *Space) DurationMs(conceptID string) (int64, int64, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, cid := range append([]string{conceptID}, s.graph.Ancestors(conceptID)...) {
+		for _, e := range s.graph.Out(cid, RelDuration) {
+			if mx := e.MetaFloat("maxMs"); mx > 0 {
+				return int64(e.MetaFloat("minMs")), int64(mx), true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
 func (s *Space) AllView() map[string]interface{} {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
