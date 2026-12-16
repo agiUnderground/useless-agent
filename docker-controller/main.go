@@ -61,7 +61,12 @@ var (
 	sourceService = envOr("SOURCE_SERVICE", "backend")
 	// kdeImageTag is the backend built with KDE Plasma, built on demand.
 	kdeImageTag = envOr("KDE_IMAGE_TAG", "useless-agent-backend-kde:latest")
-	listenAddr  = envOr("LISTEN_ADDR", ":8090")
+	// kdeDesktopTag is the Plasma desktop over the app image: minutes to
+	// build, only when missing. The KDE image is the app's current server
+	// binary on top of it: seconds, whenever the app image changes.
+	kdeDesktopTag = envOr("KDE_DESKTOP_IMAGE_TAG", "useless-agent-backend-kde:desktop")
+	baseLabel     = "uagent.base"
+	listenAddr    = envOr("LISTEN_ADDR", ":8090")
 )
 
 func envOr(key, def string) string {
@@ -313,6 +318,12 @@ RUN printf '%%s\n' \
   > /app/start.sh && chmod +x /app/start.sh
 `
 
+// kdeAppDockerfile puts the app image's current server binary on top of the
+// KDE desktop image (first %s: the desktop image, second: the app image).
+const kdeAppDockerfile = `FROM %s
+COPY --from=%s /app/main /app/main
+`
+
 var buildMu sync.Mutex
 
 // buildImage builds an image that does not exist yet, from a base image,
@@ -324,11 +335,53 @@ func (c *dockerClient) buildImage(tag, base, dockerfile string) error {
 	if c.imageExists(tag) {
 		return nil // built meanwhile
 	}
+	return c.buildLocked(tag, base, dockerfile, nil)
+}
+
+// ensureKdeImage makes the KDE image current: the desktop image exists
+// (built from the app image when missing — minutes), and the KDE image
+// carries the app image's current binary, which its label records (seconds).
+func (c *dockerClient) ensureKdeImage(base string) error {
+	buildMu.Lock()
+	defer buildMu.Unlock()
+	if !c.imageExists(kdeDesktopTag) {
+		if err := c.buildLocked(kdeDesktopTag, base, kdeDockerfile, nil); err != nil {
+			return err
+		}
+	}
+	baseID, _ := c.imageMeta(base)
+	if _, labels := c.imageMeta(kdeImageTag); baseID != "" && labels[baseLabel] == baseID {
+		return nil
+	}
+	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, kdeDesktopTag, base), url.Values{"labels": {baseLabel + "=" + baseID}})
+}
+
+// imageMeta is an image's id and labels ("" when it does not exist).
+func (c *dockerClient) imageMeta(ref string) (string, map[string]string) {
+	var m struct {
+		ID     string `json:"Id"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if c.do("GET", "/images/"+ref+"/json", nil, &m) != nil {
+		return "", nil
+	}
+	return m.ID, m.Config.Labels
+}
+
+// buildLocked builds one image; the caller holds buildMu. Query parameters
+// extra (e.g. labels) join the build request.
+func (c *dockerClient) buildLocked(tag, base, dockerfile string, extra url.Values) error {
 	ctx, err := buildContext(fmt.Sprintf(dockerfile, base))
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://docker/build?t="+url.QueryEscape(tag)+"&dockerfile=Dockerfile&rm=1", bytes.NewReader(ctx))
+	buildURL := "http://docker/build?t=" + url.QueryEscape(tag) + "&dockerfile=Dockerfile&rm=1"
+	if len(extra) > 0 {
+		buildURL += "&" + extra.Encode()
+	}
+	req, err := http.NewRequest(http.MethodPost, buildURL, bytes.NewReader(ctx))
 	if err != nil {
 		return err
 	}
@@ -657,11 +710,9 @@ func main() {
 			return
 		}
 		base, err := chooseImage(src, d.imageExists)
-		if err != nil || !d.imageExists(kdeImageTag) {
-			if err == nil {
-				if err := d.buildImage(kdeImageTag, base, kdeDockerfile); err != nil {
-					log.Printf("building %s in the background failed (it will be built on request): %v", kdeImageTag, err)
-				}
+		if err == nil {
+			if err := d.ensureKdeImage(base); err != nil {
+				log.Printf("building %s in the background failed (it will be built on request): %v", kdeImageTag, err)
 			}
 		}
 	}()
@@ -772,7 +823,11 @@ func handleCreate(d *dockerClient) apiHandler {
 			if !validImageRef(want) {
 				return fmt.Errorf("%w: invalid image reference", errBadRequest)
 			}
-			if !d.imageExists(want) {
+			if want == kdeImageTag {
+				if err := d.ensureKdeImage(image); err != nil {
+					return err
+				}
+			} else if !d.imageExists(want) {
 				if err := d.buildImage(want, image, kdeDockerfile); err != nil {
 					return err
 				}
