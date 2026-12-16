@@ -88,7 +88,15 @@ type containerInspect struct {
 	Name   string          `json:"Name"`
 	Image  string          `json:"Image"`
 	Config containerConfig `json:"Config"`
-	State  struct {
+	// The resolvers the template was started with (compose `dns:`), so that
+	// a disposable copy resolves through the same servers. Without them Docker
+	// would hand the copy the host's own resolver chain.
+	HostConfig struct {
+		Dns        []string `json:"Dns"`
+		DnsSearch  []string `json:"DnsSearch"`
+		DnsOptions []string `json:"DnsOptions"`
+	} `json:"HostConfig"`
+	State struct {
 		Running bool `json:"Running"`
 	} `json:"State"`
 	NetworkSettings struct {
@@ -414,6 +422,12 @@ func (c *dockerClient) create(src *containerInspect, net *networkInspect, name, 
 		"HostConfig": map[string]any{
 			"PidsLimit": pidsLimit,
 			"Binds":     []string{name + ":/data"},
+			// Same resolvers as the template (e.g. compose dns: 1.1.1.1 ...).
+			// Every desktop is created by this one function, so Xfce and KDE
+			// copies resolve identically.
+			"Dns":        src.HostConfig.Dns,
+			"DnsSearch":  src.HostConfig.DnsSearch,
+			"DnsOptions": src.HostConfig.DnsOptions,
 		},
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{net.Name: map[string]any{}},
