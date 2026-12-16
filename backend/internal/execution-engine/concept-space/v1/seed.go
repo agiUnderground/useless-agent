@@ -691,7 +691,8 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 	// The applications button opens the applications menu (below it).
 	// The menu opens on the panel's side that faces the screen: under a top
 	// panel (Xfce, GNOME, MATE), above a bottom one (Plasma).
-	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.below"})
+	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.near"})
+	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.below", "de": []string{"xfce", "gnome", "mate", "cinnamon"}, "scope": "de"})
 	e(CApplicationsButton, "desktop.applications-menu", RelExpect, 0.92, map[string]any{"after": []string{CAbstractActClick, "act.open"}, "minMs": 150, "maxMs": 4000, "spatial": "rel.above", "de": []string{"kde"}, "scope": "kde"})
 	e("desktop.applications-button", "act.click", RelAffords, 0.95, nil)
 	e("act.open", "act.click", RelMeans, 0.6, map[string]any{"scope": "program", "target": "desktop.menu-entry", "requires": "", "note": "the program's entry in an open menu"})

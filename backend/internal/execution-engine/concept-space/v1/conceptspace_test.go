@@ -434,8 +434,15 @@ func TestRunnerClicksApplicationsButton(t *testing.T) {
 	if len(ep.Plans) != 1 || ep.Plans[0].Primitive != CAbstractActClick || ep.Attempts[0].ActionID != CAbstractActClick {
 		t.Fatalf("plans = %+v attempts = %+v", ep.Plans, ep.Attempts)
 	}
-	if len(ep.Expectations) != 1 || ep.Expectations[0].Status != "met" || ep.Expectations[0].ConceptID != "desktop.applications-menu" {
+	// The menu is expected near the button — one expectation per place it can
+	// open (below a top panel, above a bottom one); any of them met is enough.
+	if len(ep.Expectations) == 0 {
 		t.Fatalf("expectations = %+v", ep.Expectations)
+	}
+	for _, e := range ep.Expectations {
+		if e.Status != "met" || e.ConceptID != "desktop.applications-menu" {
+			t.Fatalf("expectations = %+v", ep.Expectations)
+		}
 	}
 	if ep.Expectations[0].Test == nil || ep.Expectations[0].Test.Status != "confirmed" || ep.Expectations[0].ActualMs <= 0 {
 		t.Fatalf("expectation test = %+v", ep.Expectations[0].Test)
@@ -452,9 +459,11 @@ func TestRunnerClicksApplicationsButton(t *testing.T) {
 	if p := s.EdgeProb(mustEdge(t, s, "act.open", RelMeans, CAbstractActClick)); p <= 0.85 {
 		t.Fatalf("the successful way should become more probable: %v", p)
 	}
-	sc := s.runtime[scoreKey("pixel.panel-items", CPanelButton, "runtime")]
-	if sc == nil || sc.TP == 0 {
-		t.Fatalf("runtime score not recorded: %+v", sc)
+	// The success is charged to the prober that proposed the button: its
+	// items (panel-items) or, when it was found by its place, panel-end.
+	sc, se := s.runtime[scoreKey("pixel.panel-items", CPanelButton, "runtime")], s.runtime[scoreKey("pixel.panel-end", CApplicationsButton, "runtime")]
+	if (sc == nil || sc.TP == 0) && (se == nil || se.TP == 0) {
+		t.Fatalf("runtime score not recorded: %+v / %+v", sc, se)
 	}
 	eps := s.RecentEpisodes(10)
 	if len(eps) != 1 || eps[0].Status != executionengine.StatusCompleted {
@@ -520,7 +529,9 @@ func TestRunnerMenuNeverAppears(t *testing.T) {
 	if p := s.EdgeProb(mustEdge(t, s, "act.open", RelMeans, CAbstractActClick)); p >= 0.85 {
 		t.Fatalf("the failed way should become less probable: %v", p)
 	}
-	if sc := s.runtime[scoreKey("pixel.panel-items", CPanelButton, "runtime")]; sc == nil || sc.FP == 0 {
+	// The failure is charged to the prober that proposed the button: its
+	// items (panel-items) or, when it was found by its place, panel-end.
+	if sc, se := s.runtime[scoreKey("pixel.panel-items", CPanelButton, "runtime")], s.runtime[scoreKey("pixel.panel-end", CApplicationsButton, "runtime")]; (sc == nil || sc.FP == 0) && (se == nil || se.FP == 0) {
 		t.Fatalf("runtime score not recorded: %+v", sc)
 	}
 }

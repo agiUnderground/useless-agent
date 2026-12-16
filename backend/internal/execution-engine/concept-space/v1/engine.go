@@ -1687,6 +1687,7 @@ func (r *Runner) expectations(res *Resolution, plan Plan, inst *Instance) []*Exp
 func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*ExpectationState, inst *Instance, actStart time.Time) bool {
 	poll := r.deps.PollBase
 	for {
+		meetAlternatives(exps)
 		pending := pendingExpectations(exps)
 		if len(pending) == 0 {
 			return allMet(exps)
@@ -2011,6 +2012,22 @@ func (r *Runner) unlockIfLocked(ctx context.Context) {
 		if !r.onScreen("de.lock-screen") {
 			r.event("explore", "de.lock-screen", "", "the lock screen is gone")
 			return
+		}
+	}
+}
+
+// meetAlternatives: expectations of one concept in alternative relations (a
+// menu below a top panel, above a bottom one) are one expectation with more
+// than one possible place — met when any of them is.
+func meetAlternatives(exps []*ExpectationState) {
+	for _, a := range exps {
+		if a.Status != "met" || a.Gone {
+			continue
+		}
+		for _, b := range exps {
+			if b != a && b.Status == "waiting" && !b.Gone && b.ConceptID == a.ConceptID {
+				b.Status, b.ActualMs, b.Posterior = "met", a.ActualMs, a.Posterior
+			}
 		}
 	}
 }

@@ -206,15 +206,15 @@ func desktopColor(px *Pixels, scope Scope) rgb {
 
 // isBackground says whether the pixel at (x, y) looks like the empty desktop:
 // like the desktop image remembered at that very place (a wallpaper), else
-// like the desktop's remembered color.
-func isBackground(px *Pixels, scope Scope, x, y int) bool {
+// like desktop, the desktop's color (computed once by the caller).
+func isBackground(px *Pixels, scope Scope, desktop rgb, x, y int) bool {
 	c := px.At(x, y)
 	if scope.Space != nil {
 		if f, ok := scope.Space.backgroundAt(x, y); ok {
 			return dist(c, f) <= bgTolerance
 		}
 	}
-	return dist(c, desktopColor(px, scope)) <= 40
+	return dist(c, desktop) <= 40
 }
 
 func hexColor(c rgb) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
@@ -1784,7 +1784,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			if skip {
 				continue
 			}
-			grid[gy*gw+gx] = !isBackground(px, scope, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2))
+			grid[gy*gw+gx] = !isBackground(px, scope, desktop, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2))
 		}
 	}
 	var out []*Evidence
@@ -1808,7 +1808,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 					x := x0 + int(t*float64(x1-x0))
 					y := y0 + int(t*float64(y1-y0))
 					n++
-					if !isBackground(px, scope, x, y) {
+					if !isBackground(px, scope, desktop, x, y) {
 						hits++
 					}
 				}
@@ -1818,7 +1818,7 @@ func (p frameProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			mid := r.Y0 + r.H()/2
 			lineX := func(from, to int) int {
 				for x := from; x != to; {
-					if !isBackground(px, scope, x, mid) {
+					if !isBackground(px, scope, desktop, x, mid) {
 						return x
 					}
 					if from < to {
@@ -2110,7 +2110,7 @@ func (p screenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 		for gy := 0; gy < 12; gy++ {
 			for gx := 0; gx < 16; gx++ {
 				n++
-				if isBackground(px, scope, (2*gx+1)*obs.W/32, (2*gy+1)*obs.H/24) {
+				if isBackground(px, scope, est.Color, (2*gx+1)*obs.W/32, (2*gy+1)*obs.H/24) {
 					hits++
 				}
 			}
@@ -2222,13 +2222,14 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 			bg = est.Color
 		}
 	}
+	desktop := desktopColor(px, scope)
 	const step = 32
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
 	grid := make([]bool, gw*gh)
 	covered := 0
 	for gy := 0; gy < gh; gy++ {
 		for gx := 0; gx < gw; gx++ {
-			if !isBackground(px, scope, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2)) {
+			if !isBackground(px, scope, desktop, min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2)) {
 				grid[gy*gw+gx] = true
 				covered++
 			}
@@ -2248,7 +2249,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		rowBG := func(y int) bool {
 			hits := 0
 			for i := 0; i < 12; i++ {
-				if isBackground(px, scope, r.X0+(2*i+1)*r.W()/24, y) {
+				if isBackground(px, scope, desktop, r.X0+(2*i+1)*r.W()/24, y) {
 					hits++
 				}
 			}
@@ -2257,7 +2258,7 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		colBG := func(x int) bool {
 			hits := 0
 			for i := 0; i < 12; i++ {
-				if isBackground(px, scope, x, r.Y0+(2*i+1)*r.H()/24) {
+				if isBackground(px, scope, desktop, x, r.Y0+(2*i+1)*r.H()/24) {
 					hits++
 				}
 			}
