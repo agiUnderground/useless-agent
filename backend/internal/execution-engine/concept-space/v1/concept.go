@@ -38,6 +38,8 @@ const (
 	RelUses          = "uses"           // performing From involves To (a device part)
 	RelShows         = "shows"          // From displays or contains To (a file manager shows files)
 	RelDoneBy        = "done-by"        // From (a program to start, a property to set) is done by running the command To (Meta cmd)
+	RelCovers        = "covers"         // From lies over To, so To cannot be seen (a window over the desktop)
+	RelExpects       = "expects"        // From needs To to be so for its purpose (an observer expects what it looks at to be visible)
 )
 
 // identificationRelations are the edges evaluated as a concept's requirement

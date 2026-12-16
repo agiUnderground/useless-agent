@@ -28,10 +28,10 @@ func TestChainReporterHoldsStatus(t *testing.T) {
 
 func TestClauses(t *testing.T) {
 	cases := map[string][]string{
-		"open the applications menu and close it":            {"open the applications menu", "close it"},
-		"open a terminal, type ls then press enter":          {"open a terminal", "type ls", "press enter"},
-		"drag and drop the file":                             {"drag and drop the file"},
-		"open terminal and firefox":                          {"open terminal and firefox"},
+		"open the applications menu and close it":             {"open the applications menu", "close it"},
+		"open a terminal, type ls then press enter":           {"open a terminal", "type ls", "press enter"},
+		"drag and drop the file":                              {"drag and drop the file"},
+		"open terminal and firefox":                           {"open terminal and firefox"},
 		"maximize the window; move it to the top-left corner": {"maximize the window", "move it to the top-left corner"},
 	}
 	for text, want := range cases {

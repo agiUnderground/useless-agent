@@ -89,6 +89,16 @@ var irregularLemmas = map[string]string{
 	"does": "do", "did": "do", "done": "do", "made": "make", "went": "go", "got": "get", "put": "put",
 }
 
+// lemmatizeAll lemmatizes every word of a phrase, so an alias written in
+// the plural ("applications button") matches the request's lemmatized words.
+func lemmatizeAll(words []string, vocab map[string]bool) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = lemmatize(w, vocab)
+	}
+	return out
+}
+
 // lemmatize reduces a word to its dictionary form, guided by the vocabulary
 // of the concept space: the first candidate form that is a known word wins
 // ("files" → "file", "opening" → "open", "clicked" → "click", "typing" →
@@ -96,6 +106,11 @@ var irregularLemmas = map[string]string{
 // so names the engine does not know are never mangled into something else.
 func lemmatize(w string, vocab map[string]bool) string {
 	if vocab[w] {
+		// A plural that is a word of some name ("Windows" in "Windows file
+		// system") still folds onto its singular when that is a word too.
+		if strings.HasSuffix(w, "s") && len(w) > 3 && vocab[w[:len(w)-1]] {
+			return w[:len(w)-1]
+		}
 		return w
 	}
 	if base, ok := irregularLemmas[w]; ok && vocab[base] {
@@ -156,7 +171,16 @@ var clauseSplit = regexp.MustCompile(`\s+(?:and|then|afterwards|after that|and t
 // ("drag and drop") are not separations, so a clause must carry a goal of
 // its own to count.
 func Clauses(text string) []string {
+	// Some actions are named with "and" of their own.
+	for i, p := range []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take"} {
+		text = strings.ReplaceAll(strings.ToLower(text), p, fmt.Sprintf("\x00%d\x00", i))
+	}
 	parts := clauseSplit.Split(text, -1)
+	for i := range parts {
+		for j, p := range []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take"} {
+			parts[i] = strings.ReplaceAll(parts[i], fmt.Sprintf("\x00%d\x00", j), p)
+		}
+	}
 	var out []string
 	for _, p := range parts {
 		if strings.TrimSpace(p) != "" {
@@ -253,6 +277,39 @@ func containsPhrase(tokens, phrase []string) (int, bool) {
 		}
 	}
 	return -1, false
+}
+
+// locationOf names the screen region an object is said to be in: a
+// corner, a side, or the middle — only when the request is not a move to
+// it (that is a destination, parsed elsewhere).
+func locationOf(tokens []string) string {
+	corners := map[string][]string{
+		"top-left":     {"top left", "top-left", "upper left", "upper-left", "left top"},
+		"top-right":    {"top right", "top-right", "upper right", "upper-right"},
+		"bottom-left":  {"bottom left", "bottom-left", "lower left", "lower-left"},
+		"bottom-right": {"bottom right", "bottom-right", "lower right", "lower-right"},
+	}
+	joined := strings.Join(tokens, " ")
+	for corner, forms := range corners {
+		for _, f := range forms {
+			if strings.Contains(joined, f) {
+				return corner
+			}
+		}
+	}
+	// A side word, but not as a destination ("to the left", "left by 200").
+	for i, w := range tokens {
+		if w == "left" || w == "right" || w == "top" || w == "bottom" || w == "middle" || w == "center" {
+			if i > 0 && (tokens[i-1] == "to" || tokens[i-1] == "by" || tokens[i-1] == "towards" || tokens[i-1] == "move" || tokens[i-1] == "drag" || tokens[i-1] == "shift") {
+				continue
+			}
+			if i+1 < len(tokens) && (tokens[i+1] == "by" || tokens[i+1] == "to") {
+				continue
+			}
+			return w
+		}
+	}
+	return ""
 }
 
 // destination parses where something is moved to: a corner of the screen
@@ -385,7 +442,7 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			continue
 		}
 		for _, alias := range c.Aliases {
-			phrase := Tokenize(alias)
+			phrase := lemmatizeAll(Tokenize(alias), vocab)
 			if len(phrase) == 0 {
 				continue
 			}
@@ -418,7 +475,7 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			continue
 		}
 		for _, alias := range a.Aliases {
-			phrase := Tokenize(alias)
+			phrase := lemmatizeAll(Tokenize(alias), vocab)
 			if len(phrase) == 0 {
 				continue
 			}
@@ -484,7 +541,7 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 				continue
 			}
 			for _, alias := range c.Aliases {
-				if phrase := Tokenize(alias); len(phrase) > 0 {
+				if phrase := lemmatizeAll(Tokenize(alias), vocab); len(phrase) > 0 {
 					if _, ok := containsPhrase(tokens, phrase); ok && len(phrase) > len(Tokenize(valueID)) {
 						valueID = c.ID
 					}
@@ -501,6 +558,12 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			params["property"] = property
 			params["value"] = valueID
 		}
+	}
+
+	// Where the thing to act on is ("the window at the top left corner",
+	// "the menu on the left", "the window in the middle"): which instance.
+	if where := locationOf(tokens); where != "" {
+		params["where"] = where
 	}
 
 	// A destination for moving ("to the top-left corner", "to 500 300",
@@ -593,6 +656,12 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 					break
 				}
 			}
+			// The kind itself may be shown by a program (a folder by the file
+			// manager): the request is about that program.
+			if provider := providerOf(g, target, actionID); provider != nil {
+				reason += fmt.Sprintf(", which is shown by %s", provider.Name)
+				target = provider
+			}
 		}
 	}
 	// The named concept may be what the action should produce rather than
@@ -658,6 +727,7 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 // providerOf returns the concept that shows the given one and affords the goal.
 func providerOf(g *Graph, c *Concept, actionID string) *Concept {
 	var best *Concept
+	bestP := 0.0
 	for _, e := range g.In(c.ID, RelShows) {
 		p, ok := g.Get(e.From)
 		if !ok || !p.Taskable {
@@ -667,8 +737,8 @@ func providerOf(g *Graph, c *Concept, actionID string) *Concept {
 		if actionID != "" && !g.IsA(p.ID, c.ID) && !affords(g, p.ID, actionID) && !hasMeans(g, actionID, p.ID) && !(clickFamily && (affords(g, p.ID, "act.click") || affords(g, p.ID, "act.open"))) {
 			continue
 		}
-		if best == nil || e.P > 0 {
-			best = p
+		if best == nil || e.P > bestP {
+			best, bestP = p, e.P
 		}
 	}
 	return best

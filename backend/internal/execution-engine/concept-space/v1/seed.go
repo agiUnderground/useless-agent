@@ -177,7 +177,7 @@ func SeedGraph() *Graph {
 	add(CLabel, "text", "a run of glyphs: a word or a line of words, read as geometric letter forms", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.text"), salient())
 	add(CIcon, "icon", "a small picture that stands for something: a program, a file, a folder", KindDesktop, prior(0.6), fpr(0.15), probes("pixel.icon", "pixel.desktop-icon"), aliases("icon", "desktop icon"), salient(), taskable())
 	add(CMenu, "menu", "a list of choices that pops up on the screen", KindDesktop, prior(0.2), fpr(0.05), probes("pixel.menu", "pixel.popup"), aliases("menu"), attr("area", true), salient(), taskable())
-	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions", "pixel.frame"), aliases("window"), attr("area", true), salient(), taskable())
+	add(CWindow, "window", "a framed area that shows an application", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.regions", "pixel.frame", "pixel.cover"), aliases("window"), attr("area", true), salient(), taskable())
 	add("desktop.window-header", "header", "the strip at the top of a window with its title and buttons", KindDesktop, prior(0.8), fpr(0.3), probes("pixel.header"), salient())
 	add("desktop.window-button", "window button", "a button of a window: in its header, or in the body of a dialog", KindDesktop, prior(0.7), fpr(0.3), probes("pixel.header-buttons", "pixel.buttons"), salient())
 	add("desktop.window-button.close", "close button", "closes the window", KindDesktop, prior(0.8), fpr(0.1))
@@ -282,6 +282,9 @@ func SeedGraph() *Graph {
 	seedDesktopWorld(g)
 	seedReachingWhatIsNotOnScreen(g)
 	seedMoreOfTheWorld(g)
+	seedTheWorld(g)
+	seedTheWorld2(g)
+	seedTheWorld3(g)
 	return g
 }
 
@@ -699,7 +702,7 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 	e("desktop", "desktop.run-dialog", RelExpect, 0.8, map[string]any{"after": []string{"act.key"}, "minMs": 300, "maxMs": 3000, "key": "alt+f2"})
 	e("act.key", "act.key", RelMeans, 0.9, map[string]any{"scope": "desktop", "key": "alt+f2", "note": "the desktop's run key"})
 	e("act.open", "act.run", RelMeans, 0.5, map[string]any{"scope": "program", "target": "desktop.run-dialog", "command": true, "note": "type its command where the desktop runs commands"})
-	e("act.open", "act.run", RelMeans, 0.55, map[string]any{"scope": "program", "host": true, "command": true, "note": "run its command on the computer"})
+	e("act.open", "act.run", RelMeans, 0.5, map[string]any{"scope": "program", "host": true, "command": true, "note": "run its command on the computer"})
 
 	// ---- Commands: knowledge about programs and properties, ordered by
 	// how likely each is on a Linux machine; outcomes reorder them here.
