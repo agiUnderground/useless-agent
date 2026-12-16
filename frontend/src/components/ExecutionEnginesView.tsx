@@ -68,7 +68,7 @@ const ConceptCatalogue: React.FC = () => {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${CONFIG.getHttpUrl(CONFIG.BACKEND_URL, '/concept-space/graph')}?all=1`, { signal: controller.signal })
+    fetch(`${CONFIG.BACKEND_URL}/concept-space/graph?all=1`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`the concept space answered ${r.status}`);
         return r.json();
@@ -277,7 +277,7 @@ const ExecutionEnginesView: React.FC = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    fetch(`${CONFIG.getHttpUrl(CONFIG.BACKEND_URL, '/execution-engines')}`)
+    fetch(`${CONFIG.BACKEND_URL}/execution-engines`)
       .then((r) => {
         if (!r.ok) throw new Error(`the server answered ${r.status}`);
         return r.json();
