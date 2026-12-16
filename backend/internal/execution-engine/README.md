@@ -129,3 +129,12 @@ sending a window's keystroke to whatever has focus. A request may also name
 what an action should produce rather than what it is done to ("right click
 context menu"), resolved through `expect` edges to the concept it is
 expected from.
+
+### Learning from a demonstration
+
+When no representative is known, the engine refuses to guess and asks the
+user to open the target once. While that request is pending (two minutes)
+the sentinel watches: a new window appearing while the cursor rests on a
+candidate launcher or icon teaches the engine that this candidate is the
+target and that the window is the target's window. Candidates are raw
+prober evidence (dock items, icons), not only identified instances.
