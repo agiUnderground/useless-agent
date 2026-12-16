@@ -538,6 +538,19 @@ func (s *Space) ObserveEnv(obs *Observation) {
 		s.envStats[key] = v
 		s.statDirty[key] = true
 	}
+	// The desktop's own color, remembered from frames where the desktop is
+	// mostly empty: whatever differs from it over a large area later is
+	// very likely a window, whatever the finer window probers say.
+	px := &Pixels{obs: obs, prober: "pixel.screen"}
+	est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24)
+	if est.Share >= 0.7 {
+		if old, ok := s.envStats["desktop.color"]; ok {
+			s.envStats["desktop.color"] = old*0.7 + float64(packColor(est.Color))*0.3
+		} else {
+			s.envStats["desktop.color"] = float64(packColor(est.Color))
+		}
+		s.statDirty["desktop.color"] = true
+	}
 	// Panel positions.
 	positions := map[string]bool{"top": false, "bottom": false, "left": false, "right": false}
 	for _, e := range obs.Evidence("desktop.panel") {
@@ -695,4 +708,19 @@ func sanitizeName(s string) string {
 		return "task"
 	}
 	return b.String()
+}
+
+// packColor packs a color into one integer (stored as a statistic).
+func packColor(c rgb) int { return int(c.R)<<16 | int(c.G)<<8 | int(c.B) }
+
+// DesktopColor is the remembered color of an empty desktop.
+func (s *Space) DesktopColor() (rgb, bool) {
+	s.mu.RLock()
+	v, ok := s.envStats["desktop.color"]
+	s.mu.RUnlock()
+	if !ok {
+		return rgb{}, false
+	}
+	n := int(v)
+	return rgb{uint8(n >> 16), uint8(n >> 8), uint8(n)}, true
 }

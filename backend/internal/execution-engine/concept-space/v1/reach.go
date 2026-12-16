@@ -237,6 +237,30 @@ func (r *Runner) commandsFor(res *Resolution, plan Plan) []string {
 // program's own name ({name}), the color ({color}) and a flat image of it
 // ({image}).
 func (r *Runner) fillCommand(res *Resolution, cmd string) (string, error) {
+	// Tools are interchangeable: the knowledge says which tools can do a
+	// thing, the machine says which of them it has — the first one present
+	// is used, and the way is skipped when none is.
+	if strings.Contains(cmd, "{downloader}") {
+		tool := pickTool([]string{"curl", "wget", "aria2c"})
+		if tool == "" {
+			return "", fmt.Errorf("no download tool (curl, wget, aria2c) is installed")
+		}
+		cmd = strings.ReplaceAll(cmd, "{downloader}", tool)
+	}
+	if strings.Contains(cmd, "{installer}") {
+		tool := pickTool([]string{"apt-get", "apt", "dnf", "yum", "pacman", "zypper"})
+		if tool == "" {
+			return "", fmt.Errorf("no package manager (apt, dnf, pacman, zypper) is installed")
+		}
+		cmd = strings.ReplaceAll(cmd, "{installer}", tool)
+	}
+	if strings.Contains(cmd, "{browser}") {
+		tool := pickTool([]string{"xdg-open", "firefox", "chromium", "google-chrome"})
+		if tool == "" {
+			return "", fmt.Errorf("no web browser command is installed")
+		}
+		cmd = strings.ReplaceAll(cmd, "{browser}", tool)
+	}
 	if !strings.Contains(cmd, "{") {
 		return cmd, nil
 	}

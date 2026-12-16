@@ -1,0 +1,352 @@
+package conceptspace
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"useless-agent/internal/llm"
+)
+
+// Thinking about a task before acting: is it realistic, is it critical,
+// what does the concept space say, and — when it says nothing — what may
+// be asked from outside (and trusted only as far as it checks out).
+
+// realism judges whether the goal can be reached at all from the concept
+// space itself: a thing that is extinct or fictional does not exist, so
+// nothing on the desktop can show it; an impossible action is refused before
+// anything is tried.
+func (r *Runner) realism(res *Resolution) string {
+	g := r.s.graph
+	absent := g.Out(res.ConceptID, RelExcludes)
+	for _, e := range absent {
+		if e.To == CExist {
+			if c, ok := g.Get(e.From); ok {
+				return fmt.Sprintf("%s does not exist (it is %s), so it cannot be %s — nothing to do", c.Name, strings.ToLower(r.describeState(e.From)), res.ActionName)
+			}
+		}
+	}
+	for _, cid := range g.Ancestors(res.ConceptID) {
+		for _, e := range g.Out(cid, RelExcludes) {
+			if e.To == CExist {
+				if c, ok := g.Get(res.ConceptID); ok {
+					return fmt.Sprintf("%s is a kind of %s, which does not exist, so it cannot be %s", c.Name, strings.ToLower(shortName(cid)), res.ActionName)
+				}
+			}
+		}
+	}
+	for _, id := range []string{"de-extinction", "act.format-disk"} {
+		_ = id
+	}
+	if p := g.IsAProbability(res.ActionID, "act.format-disk", r.s.EdgeProb); p > 0.5 {
+		return "formatting a disk is refused: it would destroy everything on it"
+	}
+	return ""
+}
+
+// describeState names why something is absent (extinct, fictional).
+func (r *Runner) describeState(id string) string {
+	for _, e := range r.s.graph.Out(id, RelIs) {
+		if c, ok := r.s.graph.Get(e.To); ok && (e.To == "extinct" || e.To == "fictional" || e.To == "dead") {
+			return c.Description
+		}
+	}
+	return "absent"
+}
+
+// criticalityOf returns how much harm a mistake in the goal could do, from
+// the action concept itself and from the ways that reach it.
+func (r *Runner) criticality(res *Resolution) (string, string) {
+	level, why := "", ""
+	g := r.s.graph
+	if a, ok := g.Get(res.ActionID); ok {
+		if l, _ := a.Attributes["criticality"].(string); l != "" {
+			level, why = l, fmt.Sprintf("%s is %s: %s", a.Name, l, a.Description)
+		}
+	}
+	for _, p := range r.s.Plans(res.ActionID, res.ActOn) {
+		if a, ok := g.Get(p.Primitive); ok {
+			if l, _ := a.Attributes["criticality"].(string); l != "" && criticalRank(l) > criticalRank(level) {
+				level, why = l, fmt.Sprintf("the way %s is %s", r.describePlan(p), l)
+			}
+		}
+		if l, _ := p.Params["criticality"].(string); l != "" && criticalRank(l) > criticalRank(level) {
+			level, why = l, fmt.Sprintf("the way %s is %s", r.describePlan(p), l)
+		}
+	}
+	return level, why
+}
+
+func criticalRank(level string) int {
+	switch level {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	}
+	return 0
+}
+
+// confirmed reports whether the person explicitly asked for a critical
+// action (asked twice, or said so in so many words).
+func confirmed(request string) bool {
+	t := strings.ToLower(request)
+	for _, w := range []string{"yes", "confirm", "confirmed", "i am sure", "i'm sure", "really", "definitely", "please do", "do it", "force"} {
+		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// closeAll closes every window and menu on screen (or, for one program, only
+// its windows) through each thing's own way of being closed, confirming
+// each is gone. "Everything" on a desktop means the windows, never the
+// desktop itself.
+func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, others bool) error {
+	deadline := time.Now().Add(r.deps.MaxTime)
+	screen := obsRectSize(r)
+	var report []string
+	for round := 0; round < 3 && time.Now().Before(deadline); round++ {
+		obs := r.observe(ctx, true)
+		if obs == nil && ctx.Err() != nil {
+			return r.cancel(ctx)
+		}
+		var targets []*Instance
+		if res.ConceptID != "desktop" && res.ConceptID != "display" && r.s.graph.IsA(res.ConceptID, "program") {
+			// Inside one program: only its windows.
+			for _, inst := range r.s.NewEvaluator(obs).Evaluate(ctx, res.ActOn, 12) {
+				if !inst.Identified {
+					continue
+				}
+				for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
+					if w.Identified && inst.Rect.Overlaps(w.Rect) {
+						targets = append(targets, w)
+					}
+				}
+			}
+		} else {
+			for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
+				if w.Identified && !r.looksLikeMenu(nil, w.Rect) {
+					targets = append(targets, w)
+				}
+			}
+			for _, cid := range []string{CMenu, "desktop.dialog"} {
+				for _, m := range r.s.NewEvaluator(obs).Evaluate(ctx, cid, 24) {
+					if m.Identified {
+						targets = append(targets, m)
+					}
+				}
+			}
+		}
+		if len(targets) == 0 {
+			break
+		}
+		// The frontmost (largest, most recent) first.
+		for _, t := range targets {
+			if ctx.Err() != nil {
+				return r.cancel(ctx)
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			goal := "act.close"
+			if minimize && t.ConceptID == CWindow {
+				goal = "act.minimize"
+			}
+			ways := r.s.Plans(goal, t.ConceptID)
+			done := false
+			for _, way := range ways {
+				if way.Primitive == "act.key" && len(ways) > 1 && t.ConceptID == CWindow && way.Params["key"] == "alt+f4" {
+					// Alt+F4 goes to whatever has focus: only for the front window.
+					front := true
+					for _, o := range targets {
+						if o != t && o.Rect.Area() > t.Rect.Area() && o.Rect.ContainsRect(t.Rect) {
+							front = false
+						}
+					}
+					if !front {
+						continue
+					}
+				}
+				r.plan = way
+				ok, att := r.actAndVerify(ctx, &Resolution{ConceptID: t.ConceptID, ConceptName: t.ConceptName, ActionID: goal, ActionName: shortName(goal), ActOn: t.ConceptID, Params: map[string]any{}}, way, t, 0)
+				if ok {
+					report = append(report, fmt.Sprintf("%s at (%d,%d) %sd", t.ConceptName, t.Rect.X0, t.Rect.Y0, shortName(goal)[4:]))
+					done = true
+					break
+				}
+				_ = att
+			}
+			if !done {
+				report = append(report, fmt.Sprintf("%s at (%d,%d) could not be closed", t.ConceptName, t.Rect.X0, t.Rect.Y0))
+			}
+		}
+		_ = screen
+	}
+	// Look once more: nothing identified as a window or menu should remain.
+	if obs := r.observe(ctx, true); obs != nil {
+		left := 0
+		for _, w := range r.s.NewEvaluator(obs).Evaluate(ctx, CWindow, 24) {
+			if w.Identified && !r.looksLikeMenu(nil, w.Rect) {
+				left++
+			}
+		}
+		if left > 0 {
+			notes := strings.Join(report, "; ")
+			if notes == "" {
+				notes = "nothing to close"
+			}
+			return r.fail(ctx, fmt.Sprintf("did not succeed: %d window(s) still open (%s)", left, notes))
+		}
+	}
+	if len(report) == 0 {
+		report = append(report, "nothing was open")
+	}
+	return r.finish("completed", fmt.Sprintf("%s: %s", epRequest(r), strings.Join(report, "; ")))
+}
+
+func epRequest(r *Runner) string {
+	if r.ep != nil {
+		return r.ep.Request
+	}
+	return "close"
+}
+
+// toolAvailable reports whether a command-line tool exists on this computer.
+func toolAvailable(name string) bool {
+	if name == "" {
+		return false
+	}
+	cmd := exec.Command("sh", "-c", "command -v "+strings.Fields(name)[0]+" >/dev/null 2>&1")
+	return cmd.Run() == nil
+}
+
+// pickTool returns the first of the candidate tools that is installed here
+// (the knowledge says which tools can do the thing; the machine says which
+// of them it has).
+func pickTool(candidates []string) string {
+	for _, c := range candidates {
+		if toolAvailable(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// askOutside asks a language model for the parts the concept space lacks —
+// concepts and ways — in a form the engine can read. What comes back is
+// knowledge from outside: it is added marked as such (trust: llm), and
+// whatever it proposes is verified like any other way; critical actions
+// are never taken on its word.
+func (r *Runner) askOutside(ctx context.Context, res *Resolution, actOn string) {
+	if r.deps.LLM == nil {
+		return
+	}
+	client, model, err := r.deps.LLM.Client(r.deps.Provider, r.deps.Model)
+	if err != nil || client == nil {
+		return
+	}
+	r.ep.LLMRequests++
+	if r.deps.LLMRequests != nil {
+		r.deps.LLMRequests(1)
+	}
+	g := r.s.graph
+	var kinds []string
+	for _, c := range g.Lineage(res.ConceptID) {
+		kinds = append(kinds, c)
+	}
+	var prims []string
+	for p := range primitives {
+		prims = append(prims, p)
+	}
+	prompt := fmt.Sprintf(`You extend a concept graph that a desktop automation engine reasons with.
+Goal: %q on %q (a %s). The graph has no way to reach it yet.
+Primitives the engine can perform: %s.
+Known ways look like: {"goal":"act.open","primitive":"act.click","params":{"target":"desktop.menu-entry"},"p":0.7}.
+Reply with JSON only:
+{"concepts":[{"id":"desktop.xyz","name":"xyz","aliases":["x"],"isA":"program","description":"what it is"}],
+ "ways":[{"goal":"%s","primitive":"act.click|act.key|act.type|act.run|act.drag|act.move|act.scroll|act.double-click|act.right-click","params":{"target":"<optional concept id>","key":"<optional>","cmd":"<optional command>"},"p":0.0,"note":"why"}]}
+Only ways made of the primitives; params only those shown; at most 4 ways; p is your estimate of how often it works on Linux.`,
+		res.ActionName, res.ConceptName, strings.Join(kinds, "/"), strings.Join(prims, ", "), res.ActionID)
+	req := &llm.ChatCompletionRequest{Model: model, Messages: []llm.Message{
+		{Role: llm.RoleSystem, Content: "You answer with JSON only."},
+		{Role: llm.RoleUser, Content: prompt},
+	}, JSONMode: true, MaxTokens: 600, ThinkingLevel: r.deps.Thinking}
+	resp, err := client.CreateChatCompletion(ctx, req)
+	if err != nil || resp == nil || len(resp.Choices) == 0 {
+		r.event("ask", res.ConceptID, "llm", fmt.Sprintf("asking outside failed: %v", err))
+		return
+	}
+	content := resp.Choices[0].Message.Content
+	if i, j := strings.Index(content, "{"), strings.LastIndex(content, "}"); i >= 0 && j > i {
+		content = content[i : j+1]
+	}
+	var out struct {
+		Concepts []struct {
+			ID, Name, IsA, Description string
+			Aliases                    []string
+		} `json:"concepts"`
+		Ways []struct {
+			Goal, Primitive, Note string
+			Params                map[string]any
+			P                     float64
+		} `json:"ways"`
+	}
+	if err := json.Unmarshal([]byte(content), &out); err != nil {
+		r.event("ask", res.ConceptID, "llm", "the answer was not readable as JSON")
+		return
+	}
+	added := 0
+	for _, c := range out.Concepts {
+		if c.ID == "" || c.Name == "" {
+			continue
+		}
+		if !strings.HasPrefix(c.ID, "desktop.") && !strings.HasPrefix(c.ID, "program.") && !strings.HasPrefix(c.ID, "app.") {
+			c.ID = "desktop." + c.ID
+		}
+		nc := &Concept{ID: c.ID, Name: c.Name, Description: c.Description, Kind: KindDesktop, Aliases: append([]string{strings.ToLower(c.Name)}, c.Aliases...), Taskable: true}
+		g.AddConcept(nc)
+		if c.IsA != "" {
+			if _, ok := g.Get(c.IsA); ok {
+				g.AddEdge(c.ID, c.IsA, RelIsA, 0.6, map[string]any{"trust": "llm"})
+			}
+		}
+		added++
+	}
+	for _, w := range out.Ways {
+		if !primitives[w.Primitive] || w.Goal == "" {
+			continue
+		}
+		if a, ok := g.Get(w.Primitive); ok && criticalRank(fmt.Sprint(a.Attributes["criticality"])) >= 3 {
+			r.event("ask", res.ConceptID, "llm", fmt.Sprintf("refused a suggested %s: it is critical and comes from outside", a.Name))
+			continue
+		}
+		if w.Primitive == "act.run" && !r.s.graph.IsA(res.ActOn, "program") && res.ActionID != "act.set" {
+			continue // commands only where the graph already knows they belong
+		}
+		meta := map[string]any{"trust": "llm", "note": w.Note}
+		for k, v := range w.Params {
+			if k == "target" || k == "scope" || k == "requires" || k == "key" {
+				meta[k] = v
+			}
+		}
+		if cmd, ok := w.Params["cmd"].(string); ok && w.Primitive == "act.run" {
+			meta["cmd"] = cmd
+			meta["command"] = true
+		}
+		if s, ok := meta["scope"].(string); !ok || s == "" {
+			meta["scope"] = "program"
+		}
+		g.AddEdge(w.Goal, w.Primitive, RelMeans, clamp(w.P, 0.05, 0.6), meta)
+		added++
+	}
+	r.event("ask", res.ConceptID, "llm", fmt.Sprintf("asked outside about %s: %d concept(s) and way(s) added, to be verified", res.ActionName, added))
+}

@@ -1098,7 +1098,7 @@ func TestUnknownRepresentativeIsNotGuessed(t *testing.T) {
 	img := newSynthScreen(1920, 1080).withDesktopIcon(Rect{100, 100, 148, 148}).withDesktopIcon(Rect{300, 100, 348, 148}).img
 	act := &fakeActuator{}
 	rep := &fakeReporter{}
-	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-fm", Request: "open file manager", Reporter: rep, Actuator: act, NoSentinel: true,
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-fm", Request: "open file manager", Reporter: rep, Actuator: act, NoSentinel: true, MaxTime: 3 * time.Second,
 		Capture: func(ctx context.Context) (image.Image, error) { return img, nil }, RetryDelay: time.Millisecond})
 	if err := r.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1277,7 +1277,7 @@ func TestPropertyRequests(t *testing.T) {
 	s := newTestSpace(t)
 	rep := &fakeReporter{}
 	act := &fakeActuator{}
-	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-bg", Request: "change background to orange", Reporter: rep, Actuator: act, NoSentinel: true,
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "t-bg", Request: "change background to orange", Reporter: rep, Actuator: act, NoSentinel: true, MaxTime: 3 * time.Second,
 		Capture: func(ctx context.Context) (image.Image, error) { return newSynthScreen(1920, 1080).img, nil }, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond})
 	_ = r.Run(context.Background())
 	if rep.status != executionengine.StatusBroken || !strings.Contains(rep.detail, "orange") {

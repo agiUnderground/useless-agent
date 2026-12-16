@@ -34,6 +34,7 @@ func registerProbers(s *Space) {
 	r.Register(&envProber{})
 	r.Register(&backgroundProber{})
 	r.Register(&screenProber{})
+	r.Register(&coverProber{})
 }
 
 // lettersProber reads the text of every label from its pixels (geometric
@@ -1307,6 +1308,9 @@ func (p popupProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		// opens over a window is of another color than what it covers.
 		bodyOfWindow := false
 		for _, w := range obs.Evidence(CWindow) {
+			if w.ProberID == "pixel.cover" {
+				continue // "something covers the desktop" is as well this very menu
+			}
 			if w.Rect.ContainmentOf(rect) >= 0.7 {
 				if wc := px.RectEstimate(w.Rect, 32, 24); dist(wc.Color, menuBG) < 75 {
 					bodyOfWindow = true
@@ -2043,4 +2047,60 @@ func colorRegions(px *Pixels, r Rect, step int) []Rect {
 		out = append(out, box)
 	}
 	return out
+}
+
+// coverProber finds what covers the desktop with the simplest of means: a
+// sparse grid of samples, those unlike the desktop's remembered color, and
+// their bounding boxes. Something that covers a large part of a Linux
+// desktop is very likely a window — whatever finer, more particular
+// window probers say — so this proposes it as one.
+type coverProber struct{}
+
+func (coverProber) ID() string   { return "pixel.cover" }
+func (coverProber) Kind() string { return "pixel" }
+func (coverProber) Desc() string {
+	return "What covers the desktop: a sparse grid of samples unlike the desktop's remembered color, in large patches — most likely windows."
+}
+func (coverProber) Needs() []string { return nil }
+
+func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	bg, known := rgb{}, false
+	if scope.Space != nil {
+		bg, known = scope.Space.DesktopColor()
+	}
+	if !known {
+		est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24)
+		if est.Share < 0.5 {
+			return nil, nil
+		}
+		bg = est.Color
+	}
+	const step = 32
+	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
+	grid := make([]bool, gw*gh)
+	covered := 0
+	for gy := 0; gy < gh; gy++ {
+		for gx := 0; gx < gw; gx++ {
+			c := px.At(min(obs.W-1, gx*step+step/2), min(obs.H-1, gy*step+step/2))
+			if dist(c, bg) > 60 {
+				grid[gy*gw+gx] = true
+				covered++
+			}
+		}
+	}
+	if covered < 6 {
+		return nil, nil
+	}
+	var out []*Evidence
+	for _, c := range maskComponents(grid, gw, gh) {
+		r := Rect{X0: max(0, c.Rect.X0*step-8), Y0: max(0, c.Rect.Y0*step-8), X1: min(obs.W, c.Rect.X1*step+8), Y1: min(obs.H, c.Rect.Y1*step+8)}
+		if r.W() < 120 || r.H() < 80 || c.Area < 6 {
+			continue
+		}
+		density := float64(c.Area) / float64(max(1, (c.Rect.X1-c.Rect.X0)*(c.Rect.Y1-c.Rect.Y0)))
+		conf := clamp(0.6+0.3*density, 0, 0.92)
+		out = append(out, &Evidence{ConceptID: CWindow, ProberID: p.ID(), Conf: round(conf, 2), Rect: r, At: time.Now(),
+			Details: map[string]any{"static": true, "source": "covers the desktop", "cells": c.Area, "density": round(density, 2), "shape": "rectangle", "shapeConf": 0.7, "color": hexColor(bg)}})
+	}
+	return out, nil
 }

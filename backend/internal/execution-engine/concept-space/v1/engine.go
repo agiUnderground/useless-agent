@@ -390,7 +390,38 @@ func (r *Runner) Run(ctx context.Context) error {
 		actOn = res.ConceptID
 	}
 	res.ActOn = actOn
+	// Before anything is tried: can this be at all, and what would a
+	// mistake cost?
+	if why := r.realism(res); why != "" {
+		r.event("judge", res.ConceptID, "", why)
+		return r.fail(ctx, why)
+	}
+	if level, why := r.criticality(res); criticalRank(level) >= 3 && !confirmed(r.deps.Request) {
+		r.event("judge", res.ConceptID, "", fmt.Sprintf("refused without confirmation: %s", why))
+		return r.fail(ctx, fmt.Sprintf("%s — %s. Nothing was done; ask again with an explicit confirmation to do it anyway", why, res.ActionName))
+	}
+	// Closing everything there is.
+	switch res.ActionID {
+	case "act.close-all", "act.close-others":
+		return r.closeAll(ctx, res, false, res.ActionID == "act.close-others")
+	case "act.minimize-all", "act.show-desktop":
+		return r.closeAll(ctx, res, true, false)
+	case "act.reveal":
+		// Something cannot be seen because something lies over it: close
+		// what covers it, then look.
+		if err := r.closeAll(ctx, res, false, false); err != nil {
+			return err
+		}
+		return nil
+	}
 	plans := r.s.Plans(res.ActionID, actOn)
+	if len(plans) == 0 {
+		// The concept space has no way: ask outside for the missing
+		// knowledge, then look again.
+		r.event("judge", res.ConceptID, "", "no way is known; asking outside for one")
+		r.askOutside(ctx, res, actOn)
+		plans = r.s.Plans(res.ActionID, actOn)
+	}
 	ep.Plans = plans
 	if len(plans) == 0 {
 		if res.ActionID == "act.set" {
@@ -1063,6 +1094,24 @@ func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
 			return nil
 		}
 		var best *Instance
+		where := ""
+		if r.ep.Target != nil {
+			where, _ = r.ep.Target.Params["where"].(string)
+		}
+		better := func(a, b *Instance) bool {
+			if b == nil {
+				return true
+			}
+			// The instance where the request says it is comes first.
+			if ka, kb := cornerScore(where, a.Rect, obs), cornerScore(where, b.Rect, obs); ka != kb {
+				return ka > kb
+			}
+			// Then what was named or learned over what merely looks the part.
+			if ta, tb := anchorTrust(a.Anchor), anchorTrust(b.Anchor); ta != tb {
+				return ta > tb
+			}
+			return a.Posterior > b.Posterior
+		}
 		for _, inst := range r.s.NewEvaluator(obs).Evaluate(ctx, conceptID, r.s.config.MaxAnchors) {
 			if !inst.Identified || r.wasFailed(inst.Rect) {
 				continue
@@ -1077,7 +1126,7 @@ func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
 			// it can be: what existed before is not the dialog a key opened.
 			stale := r.before != nil && r.existedBefore(inst.Rect)
 			bestStale := best != nil && r.existedBefore(best.Rect)
-			if best == nil || (stale != bestStale && !stale) || (stale == bestStale && inst.Posterior > best.Posterior) {
+			if best == nil || (stale != bestStale && !stale) || (stale == bestStale && better(inst, best)) {
 				best = inst
 			}
 		}
@@ -1095,6 +1144,54 @@ func (r *Runner) recognize(ctx context.Context, conceptID string) *Instance {
 		}
 	}
 	return nil
+}
+
+// anchorTrust ranks what proposed an instance: a name read on screen or a
+// learned pattern is specific; a generic shape prober proposes many things.
+func anchorTrust(a *Evidence) int {
+	if a == nil {
+		return 0
+	}
+	switch a.ProberID {
+	case "pixel.letters", "pixel.prototype":
+		return 3
+	case "pixel.cover":
+		return 2
+	case "pixel.panel-items", "pixel.popup", "pixel.frame", "pixel.regions":
+		return 1
+	}
+	return 1
+}
+
+// cornerScore grades how well a rect lies in the screen region a request
+// named (1 when nothing was named).
+func cornerScore(where string, r Rect, obs *Observation) float64 {
+	if where == "" || r.Area() == 0 {
+		return 1
+	}
+	cx, cy := r.Center()
+	fx, fy := float64(cx)/float64(max(1, obs.W)), float64(cy)/float64(max(1, obs.H))
+	switch where {
+	case "top-left":
+		return 1 - (fx+fy)/2
+	case "top-right":
+		return 1 - ((1-fx)+fy)/2
+	case "bottom-left":
+		return 1 - (fx+(1-fy))/2
+	case "bottom-right":
+		return 1 - ((1-fx)+(1-fy))/2
+	case "top":
+		return 1 - fy
+	case "bottom":
+		return fy
+	case "left":
+		return 1 - fx
+	case "right":
+		return fx
+	case "middle", "center":
+		return 1 - (math.Abs(fx-0.5) + math.Abs(fy-0.5))
+	}
+	return 1
 }
 
 // backgroundInstance is a spot of desktop background not covered by any
