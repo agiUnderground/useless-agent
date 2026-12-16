@@ -343,7 +343,7 @@ func (c *dockerClient) buildImage(tag, base, dockerfile string) error {
 	if c.imageExists(tag) {
 		return nil // built meanwhile
 	}
-	return c.buildLocked(tag, base, dockerfile, nil)
+	return c.buildLocked(tag, fmt.Sprintf(dockerfile, base), nil)
 }
 
 // ensureKdeImage makes the KDE image current: the desktop image exists
@@ -365,7 +365,7 @@ func (c *dockerClient) ensureKdeImage(base string) error {
 				buildMu.Lock()
 				defer buildMu.Unlock()
 				if !c.imageExists(kdeDesktopTag) {
-					if err := c.buildLocked(kdeDesktopTag, base, kdeDockerfile, nil); err != nil {
+					if err := c.buildLocked(kdeDesktopTag, fmt.Sprintf(kdeDockerfile, base), nil); err != nil {
 						log.Printf("building %s in the background failed (it will be tried again on request): %v", kdeDesktopTag, err)
 					}
 				}
@@ -382,7 +382,7 @@ func (c *dockerClient) ensureKdeImage(base string) error {
 	if _, labels := c.imageMeta(kdeImageTag); baseID != "" && labels[baseLabel] == baseID {
 		return nil
 	}
-	return c.buildLocked(kdeImageTag, kdeDesktopTag, fmt.Sprintf(kdeAppDockerfile, base, kdeDesktopTag), url.Values{"labels": {`{"` + baseLabel + `":"` + baseID + `"}`}})
+	return c.buildLocked(kdeImageTag, fmt.Sprintf(kdeAppDockerfile, base, kdeDesktopTag), url.Values{"labels": {`{"` + baseLabel + `":"` + baseID + `"}`}})
 }
 
 // imageMeta is an image's id and labels ("" when it does not exist).
@@ -399,10 +399,10 @@ func (c *dockerClient) imageMeta(ref string) (string, map[string]string) {
 	return m.ID, m.Config.Labels
 }
 
-// buildLocked builds one image; the caller holds buildMu. Query parameters
-// extra (e.g. labels) join the build request.
-func (c *dockerClient) buildLocked(tag, base, dockerfile string, extra url.Values) error {
-	ctx, err := buildContext(fmt.Sprintf(dockerfile, base))
+// buildLocked builds one image from a ready Dockerfile; the caller holds
+// buildMu. Query parameters extra (e.g. labels) join the build request.
+func (c *dockerClient) buildLocked(tag, dockerfile string, extra url.Values) error {
+	ctx, err := buildContext(dockerfile)
 	if err != nil {
 		return err
 	}
