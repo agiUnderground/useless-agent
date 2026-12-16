@@ -291,6 +291,7 @@ func SeedGraph() *Graph {
 	seedTheWorld(g)
 	seedTheWorld2(g)
 	seedTheWorld3(g)
+	seedTheWorld4(g)
 	return g
 }
 
