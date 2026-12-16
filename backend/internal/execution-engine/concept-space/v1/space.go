@@ -444,7 +444,8 @@ func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope
 
 // backgroundGateExempt are the concepts that are the desktop itself or lie
 // on it without covering it (the cursor).
-var backgroundGateExempt = map[string]bool{"background": true, "desktop": true, "de.lock-screen": true, "desktop.cursor": true}
+var backgroundGateExempt = map[string]bool{"background": true, "desktop": true, "de.lock-screen": true, "desktop.cursor": true,
+	CMenu: true, "desktop.context-menu": true, "desktop.dropdown": true, "desktop.dialog": true} // popups: often translucent, always over the desktop
 
 // frameWidth is the width of the last frame (1920 when there was none).
 func (s *Space) frameWidth() int {

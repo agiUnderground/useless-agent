@@ -1076,7 +1076,68 @@ func (menuProber) Desc() string {
 }
 func (menuProber) Needs() []string { return nil }
 
-func (p menuProber) Probe(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
+func (p menuProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	out, err := p.byDiff(ctx, obs, px, scope)
+	if err != nil || len(out) > 0 || ctx.Err() != nil {
+		return out, err
+	}
+	// Nothing appeared: a menu that was already there (closing it is verified
+	// against a frame that shows it) is found by what it is — a surface with
+	// text lines — among the things that are not the desktop.
+	return p.byShape(ctx, obs, px, scope)
+}
+
+// byShape finds menus without a change to compare with: a rectangle that is
+// not the desktop, without a window's header, made of regular text lines.
+func (p menuProber) byShape(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	if scope.Space == nil {
+		return nil, nil
+	}
+	if err := scope.Space.ensureEvidence(ctx, obs, CWindow, 0); err != nil && ctx.Err() != nil {
+		return nil, err
+	}
+	var out []*Evidence
+	n := 0
+	for _, w := range obs.Evidence(CWindow) {
+		if !obs.Hint.Empty() && w.Rect.Intersection(obs.Hint).Area()*4 < w.Rect.Area() {
+			continue
+		}
+		if w.Rect.Area() < 3000 || w.Rect.Area() > obs.W*obs.H*9/10 {
+			continue
+		}
+		header := false
+		for _, h := range obs.Evidence("desktop.window-header") {
+			if w.Rect.ContainsRect(h.Rect) || h.Rect.Intersection(w.Rect).Area()*2 >= h.Rect.Area() {
+				header = true
+				break
+			}
+		}
+		if header {
+			continue
+		}
+		_, lines := px.TextLines(w.Rect, 3)
+		if len(lines) < 3 {
+			continue
+		}
+		reg := LineRegularity(lines)
+		if reg < 0.3 {
+			continue
+		}
+		conf := round(clamp(0.5+0.35*reg, 0, 0.9), 2)
+		out = append(out, &Evidence{ConceptID: "desktop.menu", ProberID: p.ID(), Conf: conf, Rect: w.Rect, At: time.Now(),
+			Details: map[string]any{"byShape": true, "lines": len(lines), "regularity": round(reg, 2), "contentRect": rectDetails(w.Rect)}})
+		for i, l := range lines {
+			out = append(out, &Evidence{ConceptID: "desktop.label", ProberID: p.ID(), Conf: 0.75, Rect: l.Rect, At: time.Now(),
+				Details: map[string]any{"line": i, "ink": round(l.Ink, 2), "contentRect": rectDetails(l.Rect)}})
+		}
+		if n++; n >= 2 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (p menuProber) byDiff(ctx context.Context, obs *Observation, px *Pixels, _ Scope) ([]*Evidence, error) {
 	ref := obs.Prev()
 	if ref == nil || ref.W != obs.W || ref.H != obs.H || len(ref.Pix) != len(obs.Pix) {
 		return nil, nil
