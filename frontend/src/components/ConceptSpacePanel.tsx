@@ -370,6 +370,18 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
                   {task.target.params?.text != null && (
                     <div className="cs-res-step"><div className="cs-label">text</div><div className="cs-res-value">“{String(task.target.params.text)}”</div></div>
                   )}
+                  {task.target.params?.name != null && (
+                    <div className="cs-res-step"><div className="cs-label">name</div><div className="cs-res-value">{String(task.target.params.name)}</div></div>
+                  )}
+                  {task.target.params?.count != null && (
+                    <div className="cs-res-step"><div className="cs-label">count</div><div className="cs-res-value">{String(task.target.params.count)}</div></div>
+                  )}
+                  {task.target.params?.query != null && (
+                    <div className="cs-res-step"><div className="cs-label">query</div><div className="cs-res-value">“{String(task.target.params.query)}”</div></div>
+                  )}
+                  {task.target.params?.path != null && (
+                    <div className="cs-res-step"><div className="cs-label">path</div><div className="cs-res-value">{String(task.target.params.path)}</div></div>
+                  )}
                 </div>
                 {task.plans && task.plans.length > 0 && (
                   <div className="cs-plans">
@@ -676,6 +688,66 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
               </div>
             ) : (
               <div className="cs-muted">Full state of the selected concept: description, kind, prior, false-positive rate, its relations with seeded and learned probabilities, hard/optional requirements and its current instances.</div>
+            )}
+          </Section>
+
+          {/* ---- Working Concept Memory & World Timeline -------------------- */}
+          <Section
+            title="Concept memory & timeline"
+            meta={snapshot?.memory ? `${snapshot.memory.entities.filter(e => e.state === 'present').length} present · ${snapshot.memory.facts.length} facts · ${snapshot.memory.timeline.length} events` : 'empty'}
+            defaultOpen={false}
+          >
+            {!snapshot?.memory || (snapshot.memory.entities.length === 0 && snapshot.memory.facts.length === 0 && snapshot.memory.timeline.length === 0) ? (
+              <div className="cs-muted">Tracked symbolic concepts, session facts (installed apps, opened programs, created folders, search results), and causally-linked screen transitions appear here without storing full images.</div>
+            ) : (
+              <>
+                {snapshot.memory.entities.length > 0 && (
+                  <>
+                    <div className="cs-label">tracked concepts ({snapshot.memory.entities.length})</div>
+                    <table className="cs-table">
+                      <thead><tr><th>state</th><th>concept</th><th>bounds</th><th>seen</th></tr></thead>
+                      <tbody>
+                        {snapshot.memory.entities.slice(0, 12).map(ent => (
+                          <tr key={ent.id}>
+                            <td><span className={`cs-tag ${ent.state === 'present' ? 'is-ok' : 'is-muted'}`}>{ent.state}</span></td>
+                            <td className="cs-clickable" onClick={() => setSelectedConcept(ent.conceptId)}>{ent.conceptName}</td>
+                            <td className="cs-num">{fmtRect(ent.rect)}</td>
+                            <td className="cs-num">{ent.seenCount}×</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+                {snapshot.memory.facts.length > 0 && (
+                  <>
+                    <div className="cs-label">session facts ({snapshot.memory.facts.length})</div>
+                    <ul className="cs-edges">
+                      {snapshot.memory.facts.slice(0, 12).map(f => (
+                        <li key={f.key}>
+                          <b>{f.key}</b> <span className="cs-muted">=</span> <span>{Array.isArray(f.value) ? `${f.value.length} item(s)` : String(f.value)}</span>
+                          <span className="cs-muted"> ({f.source})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {snapshot.memory.timeline.length > 0 && (
+                  <>
+                    <div className="cs-label">world timeline (latest {Math.min(16, snapshot.memory.timeline.length)})</div>
+                    <ul className="cs-edges">
+                      {snapshot.memory.timeline.slice(-16).reverse().map(ev => (
+                        <li key={ev.seq}>
+                          <span className="cs-muted">#{ev.seq}</span>{' '}
+                          <span className={`cs-tag ${ev.kind === 'goal-met' || ev.kind === 'appeared' ? 'is-ok' : ev.kind === 'goal-missed' ? 'is-bad' : 'is-muted'}`}>{ev.kind}</span>{' '}
+                          <span>{ev.summary}</span>
+                          {ev.causeSeq ? <span className="cs-muted"> ← #{ev.causeSeq}</span> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
             )}
           </Section>
 

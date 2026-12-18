@@ -198,6 +198,47 @@ export interface CSEntropy {
 
 export interface CSFocus { name: string; rect: CSRect; interval: number }
 
+export interface CSTrackedConcept {
+  id: string;
+  conceptId: string;
+  conceptName: string;
+  rect: CSRect;
+  posterior: number;
+  state: 'present' | 'gone';
+  firstSeen: string;
+  lastSeen: string;
+  seenCount: number;
+  label?: string;
+}
+
+export interface CSMemoryFact {
+  key: string;
+  conceptId?: string;
+  value: unknown;
+  confidence: number;
+  source: string;
+  updatedAt: string;
+}
+
+export interface CSWorldEvent {
+  seq: number;
+  at: string;
+  kind: string;
+  conceptId?: string;
+  conceptName?: string;
+  entityId?: string;
+  rect?: CSRect;
+  summary: string;
+  causeSeq?: number;
+  durationMs?: number;
+}
+
+export interface CSMemoryView {
+  entities: CSTrackedConcept[];
+  facts: CSMemoryFact[];
+  timeline: CSWorldEvent[];
+}
+
 export interface CSSnapshot {
   engine: { name: string; fullName: string; version: string };
   env: string;
@@ -213,6 +254,7 @@ export interface CSSnapshot {
   entropy?: CSEntropy;
   foci?: CSFocus[];
   prototypes?: number;
+  memory?: CSMemoryView;
   thresholds: { identify: number; hard: number };
 }
 
