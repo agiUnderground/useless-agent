@@ -334,3 +334,31 @@ func TestElasticDesktopTasks(t *testing.T) {
 		}
 	})
 }
+
+func TestBackwardChainingPlanner(t *testing.T) {
+	s := newTestSpace(t)
+	res := ResolveLocal(s.Graph(), "create a folder named projectA")
+	if res == nil {
+		t.Fatal("failed to resolve create folder")
+	}
+	// When file manager is NOT on screen, backward planner expands the
+	// prerequisite step for GUI ways and ranks the fast direct mkdir way high.
+	plansNoFM := s.BackwardPlan(res, func(string) bool { return false }, "kde")
+	if len(plansNoFM) == 0 {
+		t.Fatal("expected backward plans for create folder")
+	}
+	hasPrereqStep := false
+	for _, gp := range plansNoFM {
+		if len(gp.Steps) >= 2 && gp.Steps[0].Target == "desktop.file-manager" {
+			hasPrereqStep = true
+		}
+	}
+	if !hasPrereqStep {
+		t.Fatalf("expected at least one GUI plan to backward-chain desktop.file-manager prerequisite: %+v", plansNoFM)
+	}
+	// When file manager IS already on screen, GUI ways drop the prerequisite cost.
+	plansWithFM := s.BackwardPlan(res, func(id string) bool { return id == "desktop.file-manager" }, "kde")
+	if len(plansWithFM) == 0 || plansWithFM[0].Utility <= 0 {
+		t.Fatalf("expected positive utility plans when FM is open: %+v", plansWithFM)
+	}
+}

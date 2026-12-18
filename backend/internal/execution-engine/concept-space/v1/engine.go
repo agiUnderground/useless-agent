@@ -534,6 +534,21 @@ func (r *Runner) Run(ctx context.Context) error {
 		return r.cancel(ctx)
 	}
 	r.unlockIfLocked(ctx)
+	// Backward-chain from target goal to current observed state: rank plans by
+	// expected utility (probability / approx cost + risk, accounting for what
+	// is already on screen and which commands are installed locally).
+	if goalPlans := r.s.BackwardPlan(res, r.onScreen, r.activeDE()); len(goalPlans) > 0 {
+		ranked := make([]Plan, 0, len(goalPlans))
+		for _, gp := range goalPlans {
+			ranked = append(ranked, gp.Primary)
+		}
+		plans = ranked
+		ep.Plans = plans
+		top := goalPlans[0]
+		r.event("plan", res.ConceptID, "planner.backward",
+			fmt.Sprintf("best path (%d step(s), p=%.2f, ~%.1fs, utility=%.2f): %s",
+				len(top.Steps), top.TotalP, top.TotalCost, top.Utility, r.describePlan(top.Primary)))
+	}
 	// What the ways need on screen is brought there first: a folder is made
 	// inside the file manager, so with no file manager on screen it is opened
 	// (by the program's own command, the way that needs nothing on screen).
