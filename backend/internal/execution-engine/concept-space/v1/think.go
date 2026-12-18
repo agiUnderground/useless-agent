@@ -167,9 +167,44 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 // closeWindows closes up to count windows (0 = all windows and menus) on
 // screen, confirming each is gone. When a window's close button is not found
 // visually, it focuses that specific window's header and sends Alt+F4.
+// inScreenRegion reports whether rect r's center lies in the named screen
+// region ("left", "right", "top", "bottom", "top-left", ...). Empty where
+// matches the whole screen.
+func inScreenRegion(r Rect, where string, screen Rect) bool {
+	if where == "" || screen.W() <= 0 || screen.H() <= 0 {
+		return true
+	}
+	cx, cy := r.Center()
+	midX := screen.X0 + screen.W()/2
+	midY := screen.Y0 + screen.H()/2
+	switch where {
+	case "left":
+		return cx < midX
+	case "right":
+		return cx >= midX
+	case "top":
+		return cy < midY
+	case "bottom":
+		return cy >= midY
+	case "top-left":
+		return cx < midX && cy < midY
+	case "top-right":
+		return cx >= midX && cy < midY
+	case "bottom-left":
+		return cx < midX && cy >= midY
+	case "bottom-right":
+		return cx >= midX && cy >= midY
+	case "center", "middle":
+		return cx >= screen.X0+screen.W()/4 && cx <= screen.X0+screen.W()*3/4 &&
+			cy >= screen.Y0+screen.H()/4 && cy <= screen.Y0+screen.H()*3/4
+	}
+	return true
+}
+
 func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, minimize bool, others bool) error {
 	deadline := time.Now().Add(r.deps.MaxTime)
 	screen := obsRectSize(r)
+	where, _ := res.Params["where"].(string)
 	var report []string
 	closed := 0
 	maxRounds := 6
@@ -200,11 +235,11 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 			}
 		} else {
 			for _, w := range ev.Evaluate(ctx, CWindow, 24) {
-				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
+				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) && inScreenRegion(w.Rect, where, screen) {
 					targets = append(targets, w)
 				}
 			}
-			if count == 0 {
+			if count == 0 && where == "" {
 				for _, cid := range []string{CMenu, "desktop.dialog"} {
 					for _, m := range r.s.NewEvaluator(obs).Evaluate(ctx, cid, 24) {
 						if m.Identified {
@@ -300,7 +335,7 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 			left := 0
 			ev := r.s.NewEvaluator(obs)
 			for _, w := range ev.Evaluate(ctx, CWindow, 24) {
-				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
+				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) && inScreenRegion(w.Rect, where, screen) {
 					left++
 				}
 			}
@@ -313,12 +348,12 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 			return r.fail(ctx, fmt.Sprintf("did not succeed: closed %d of %d requested window(s), %d still open (%s)", closed, count, left, strings.Join(report, "; ")))
 		}
 	}
-	// Look once more: nothing identified as a window or menu should remain.
+	// Look once more: nothing identified as a window (in the requested region) should remain.
 	if obs := r.observe(ctx, true); obs != nil {
 		left := 0
 		ev := r.s.NewEvaluator(obs)
 		for _, w := range ev.Evaluate(ctx, CWindow, 24) {
-			if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
+			if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) && inScreenRegion(w.Rect, where, screen) {
 				left++
 			}
 		}
@@ -636,7 +671,7 @@ func (r *Runner) handleUnknownProgram(ctx context.Context, res *Resolution) erro
 		r.s.Memory().SetFact("last.opened", "program", name, 0.95, "action", 0)
 		return r.finish("completed", fmt.Sprintf("launched %s (%s)", name, cmd))
 	}
-	return r.finish("completed", fmt.Sprintf("started %s (%s)", name, cmd))
+	return r.fail(ctx, fmt.Sprintf("started %s (%s), but no window appeared within 4s", name, cmd))
 }
 
 // anyCommandInstalled reports whether at least one candidate command for a

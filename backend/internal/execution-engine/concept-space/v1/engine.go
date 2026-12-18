@@ -227,10 +227,28 @@ func (HostActuator) Scroll(ctx context.Context, x, y, amount int) error {
 	return robotgo.ScrollSmooth(amount)
 }
 
-// DragTo presses at (x,y), moves and releases at (toX,toY).
+// DragTo presses at (x,y), drags in smooth steps, and releases at (toX,toY).
+// Explicit press -> stepped move -> release is far more reliable on X11 WMs
+// (xfwm4, kwin, mutter) than robotgo.DragSmooth alone.
 func (HostActuator) DragTo(ctx context.Context, x, y, toX, toY int) error {
 	mouseTo(x, y)
-	return robotgo.DragSmooth(toX, toY)
+	if err := robotgo.Toggle("left", "down"); err != nil {
+		return err
+	}
+	defer func() { _ = robotgo.Toggle("left", "up") }()
+	time.Sleep(60 * time.Millisecond)
+	const steps = 14
+	for i := 1; i <= steps; i++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		nx := x + (toX-x)*i/steps
+		ny := y + (toY-y)*i/steps
+		robotgo.Move(nx, ny)
+		time.Sleep(14 * time.Millisecond)
+	}
+	time.Sleep(60 * time.Millisecond)
+	return nil
 }
 
 // RunSync runs a command to completion (for commands whose success is their
@@ -439,10 +457,14 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.event("resolve", res.ConceptID, "", fmt.Sprintf("%s (%s, p=%.2f)", goal, res.By, res.Confidence))
 
 	// A request may name the action itself ("close all windows" is the
-	// action close-all): what is meant is that action, on the whole desktop.
+	// action close-all): what is meant is that action, on the whole desktop,
+	// preserving any extracted parameters (such as "where": "left").
 	if res.ConceptID != res.ActionID && r.s.graph.IsA(res.ConceptID, "action") {
 		r.event("resolve", res.ConceptID, "", fmt.Sprintf("the request names the action itself: %s", res.ConceptID))
-		res.ActionID, res.ActOn, res.Params = res.ConceptID, "", map[string]any{}
+		res.ActionID, res.ActOn = res.ConceptID, ""
+		if res.Params == nil {
+			res.Params = map[string]any{}
+		}
 	}
 	actOn := res.ActOn
 	if actOn == "" {
@@ -1986,12 +2008,18 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 					continue
 				}
 				if e.Relation == "at-rect" {
-					// The window now is where it was moved to.
+					// The window now is where it was moved to (or snapped/tiled
+					// to the target edge), and actually moved from its old rect.
 					for _, cand := range ev.Evaluate(ctx, e.ConceptID, r.s.config.MaxAnchors) {
 						if !cand.Identified {
 							continue
 						}
-						if cand.Rect.IoU(e.Rect) >= 0.35 || (abs64(cand.Rect.X0-e.Rect.X0) <= 40 && abs64(cand.Rect.Y0-e.Rect.Y0) <= 40) {
+						moved := abs64(cand.Rect.X0-inst.Rect.X0) > 25 || abs64(cand.Rect.Y0-inst.Rect.Y0) > 25
+						nearTarget := cand.Rect.IoU(e.Rect) >= 0.35 ||
+							(abs64(cand.Rect.X0-e.Rect.X0) <= 60 && abs64(cand.Rect.Y0-e.Rect.Y0) <= 80)
+						snappedSide := moved && ((e.Rect.X0 <= 40 && cand.Rect.X0 <= 60) ||
+							(e.Rect.X1 >= obs.W-40 && cand.Rect.X1 >= obs.W-60))
+						if nearTarget || snappedSide {
 							e.Status = "met"
 							e.ActualMs = time.Since(actStart).Milliseconds()
 							e.Posterior = round(cand.Posterior, 3)
@@ -2022,8 +2050,9 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 					// barely changes the pixels when it closes.
 					// When windows are stacked at overlapping rects, closing the
 					// frontmost window reveals the one underneath at a similar
-					// rect: confirm closure if the X11 window count decreased or
-					// the closed window's own interior pixels changed cleanly.
+					// rect. Never false-positive on hover/focus/caret changes:
+					// if X11 window list is available, trust window-count drop;
+					// otherwise require the window's interior to be largely replaced.
 					stackedClosed := false
 					if still && (e.ConceptID == CWindow || r.s.graph.IsA(e.ConceptID, CWindow)) {
 						ref := obs.DiffRef
@@ -2031,9 +2060,12 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 							ref = obs.Prev()
 						}
 						if ref != nil {
-							if nNow, nBefore := x11WindowCount(obs), x11WindowCount(ref); nNow >= 0 && nBefore > nNow {
-								stackedClosed = true
-							} else if rectChanged(obs, inst.Rect) {
+							nNow, nBefore := x11WindowCount(obs), x11WindowCount(ref)
+							if nNow >= 0 && nBefore >= 0 {
+								if nNow < nBefore {
+									stackedClosed = true
+								}
+							} else if interiorReplaced(obs, ref, inst.Rect) {
 								stackedClosed = true
 							}
 						}
@@ -2329,6 +2361,35 @@ func rectChanged(obs *Observation, r Rect) bool {
 		}
 	}
 	return total > 0 && changed*100 >= total*15
+}
+
+// interiorReplaced reports whether the bulk (>=60%) of a window's interior
+// pixels changed strongly (>40 per channel), indicating a stacked window
+// underneath was revealed rather than a minor hover/focus/caret change.
+func interiorReplaced(obs, ref *Observation, r Rect) bool {
+	if obs == nil || ref == nil || ref.W != obs.W || ref.H != obs.H || r.W() < 40 || r.H() < 40 {
+		return false
+	}
+	insetX, insetY := r.W()/8, max(36, r.H()/8)
+	box := Rect{X0: r.X0 + insetX, Y0: r.Y0 + insetY, X1: r.X1 - insetX, Y1: r.Y1 - insetY}.Clamp(obs.W, obs.H)
+	if box.W() < 20 || box.H() < 20 {
+		return false
+	}
+	const grid = 6
+	pxA := &Pixels{obs: obs, prober: "pixel.verify"}
+	pxB := &Pixels{obs: ref, prober: "pixel.verify"}
+	changed, total := 0, 0
+	for gy := 0; gy < grid; gy++ {
+		y := box.Y0 + (gy*2+1)*box.H()/(grid*2)
+		for gx := 0; gx < grid; gx++ {
+			x := box.X0 + (gx*2+1)*box.W()/(grid*2)
+			total++
+			if dist(pxA.At(x, y), pxB.At(x, y)) > 40 {
+				changed++
+			}
+		}
+	}
+	return total > 0 && changed*100 >= total*60
 }
 
 // x11WindowCount returns the number of windows reported in obs.Windows JSON,

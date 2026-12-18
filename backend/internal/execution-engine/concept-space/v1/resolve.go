@@ -378,7 +378,7 @@ func destination(tokens []string) map[string]any {
 				out["corner"] = w + "-" + tokens[i+1]
 				return out
 			}
-			if i+1 < len(tokens) && tokens[i+1] == "center" {
+			if i+1 < len(tokens) && (tokens[i+1] == "center" || tokens[i+1] == "side" || tokens[i+1] == "edge" || tokens[i+1] == "half" || tokens[i+1] == "screen") {
 				out["corner"] = w + "-center"
 				return out
 			}
@@ -387,7 +387,7 @@ func destination(tokens []string) map[string]any {
 				out["corner"] = tokens[i+1] + "-" + w
 				return out
 			}
-			if i+1 < len(tokens) && tokens[i+1] == "end" {
+			if i+1 < len(tokens) && (tokens[i+1] == "end" || tokens[i+1] == "side" || tokens[i+1] == "edge" || tokens[i+1] == "half" || tokens[i+1] == "screen" || tokens[i+1] == "part") {
 				out["corner"] = w + "-center"
 				return out
 			}
@@ -569,15 +569,20 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	var objectPhrase []string
 	objectAt := -1
 	if len(matches) > 0 {
+		isBackdrop := func(id string) bool { return id == "display" || id == "desktop" || id == "screen" }
 		sort.SliceStable(matches, func(i, j int) bool {
 			if len(matches[i].phrase) != len(matches[j].phrase) {
 				return len(matches[i].phrase) > len(matches[j].phrase)
 			}
 			// Of equally long names, the one that can be acted on wins
-			// ("the window ... of the screen"); then the later one is the
-			// thing itself, the earlier one its modifier ("a real dinosaur").
+			// ("the window ... of the screen"); concrete UI objects always
+			// outrank generic backdrop words ("screen", "display", "desktop");
+			// then the later one is the thing itself, the earlier one its modifier.
 			if matches[i].c.Taskable != matches[j].c.Taskable {
 				return matches[i].c.Taskable
+			}
+			if isBackdrop(matches[i].c.ID) != isBackdrop(matches[j].c.ID) {
+				return !isBackdrop(matches[i].c.ID)
 			}
 			return matches[i].at > matches[j].at
 		})
@@ -687,9 +692,12 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	}
 
 	// Where the thing to act on is ("the window at the top left corner",
-	// "the menu on the left", "the window in the middle"): which instance.
-	if where := locationOf(tokens); where != "" {
-		params["where"] = where
+	// "the menu on the left", "close all windows at the left side"): skip for
+	// drag/move where "left side" names the destination, not which instance.
+	if actionID != "act.drag" && actionID != "act.move" {
+		if where := locationOf(tokens); where != "" {
+			params["where"] = where
+		}
 	}
 
 	// A destination for moving ("to the top-left corner", "to 500 300",

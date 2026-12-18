@@ -462,3 +462,71 @@ func TestRealTimeSynthProberClock(t *testing.T) {
 		t.Fatalf("expected high confidence after colon+digits proof, got %.2f", synthEv.Conf)
 	}
 }
+
+func TestDragToSideAndRegionClose(t *testing.T) {
+	// 1. "drag a window to the left side of the screen" resolves to desktop.window + corner=left-center
+	//    (never hijacked by "screen" or degraded to a 150px shift) and drags it to the left edge.
+	t.Run("drag_window_to_left_side", func(t *testing.T) {
+		s := newTestSpace(t)
+		res := ResolveLocal(s.Graph(), "drag a window to the left side of the screen")
+		if res == nil || res.ConceptID != CWindow || (res.ActionID != "act.drag" && res.ActionID != "act.move") || res.Params["corner"] != "left-center" {
+			t.Fatalf("resolve drag to left side → %+v", res)
+		}
+		wBefore := Rect{900, 220, 1500, 720}
+		wAfter := Rect{16, 220, 616, 720}
+		f0 := newSynthScreen(1920, 1080).withPanel().withWindow(wBefore).img
+		f1 := newSynthScreen(1920, 1080).withPanel().withWindow(wAfter).img
+		src := &frameSource{frames: []image.Image{f0, f1, f1}}
+		act := &fakeActuator{advance: src.advance}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "drag-left", Request: "drag a window to the left side of the screen", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" {
+			t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+		}
+	})
+
+	// 2. "close all windows at the left side of the screen" closes ONLY the left windows
+	//    and never clicks or fails on the right-side window.
+	t.Run("close_all_windows_left_side", func(t *testing.T) {
+		s := newTestSpace(t)
+		wL1 := Rect{40, 80, 520, 440}
+		wL2 := Rect{60, 520, 540, 900}
+		wRight := Rect{1250, 180, 1820, 760}
+		f0 := newSynthScreen(1920, 1080).withPanel().withWindow(wL1).withWindow(wL2).withWindow(wRight).img
+		f1 := newSynthScreen(1920, 1080).withPanel().withWindow(wL2).withWindow(wRight).img
+		f2 := newSynthScreen(1920, 1080).withPanel().withWindow(wRight).img
+		src := &frameSource{frames: []image.Image{f0, f1, f1, f2, f2, f2}}
+		act := &fakeActuator{advance: src.advance}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "close-left", Request: "close all windows at the left side of the screen", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" {
+			t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+		}
+		if len(act.clicks) < 2 {
+			t.Fatalf("expected 2 left-window closes, got clicks=%v", act.clicks)
+		}
+		for _, c := range act.clicks {
+			if c[0] >= 960 {
+				t.Fatalf("clicked right-side window at %v when asked to close only left-side windows", c)
+			}
+		}
+	})
+
+	// 3. Minor hover/focus change inside a window must NEVER falsely confirm stacked closure.
+	t.Run("no_false_positive_close_on_hover", func(t *testing.T) {
+		s := newTestSpace(t)
+		w := Rect{300, 150, 1000, 700}
+		f0 := newSynthScreen(1920, 1080).withPanel().withWindow(w).img
+		f1 := newSynthScreen(1920, 1080).withPanel().withWindow(w).img
+		fill(f1, Rect{960, 154, 992, 178}, color.RGBA{220, 60, 60, 255}) // hover highlight on close button only
+		obs0 := s.NewObservation(f0, "", image.Pt(500, 500), true, 0)
+		obs1 := s.NewObservation(f1, "", image.Pt(975, 166), true, 0)
+		if interiorReplaced(obs1, obs0, w) {
+			t.Fatal("hover highlight falsely triggered interiorReplaced")
+		}
+	})
+}

@@ -530,26 +530,34 @@ func (r *Runner) dragGeometry(res *Resolution, plan Plan, inst *Instance) (gx, g
 			}
 		}
 	}
-	margin := 12
+	margin := 16
+	topMargin := margin
+	if r.recogRef != nil {
+		for _, pn := range r.recogRef.Evidence("desktop.panel") {
+			if pn.Rect.Y0 <= 8 && pn.Rect.Y1 < screen.H()/4 && pn.Rect.Y1+6 > topMargin {
+				topMargin = pn.Rect.Y1 + 6
+			}
+		}
+	}
 	switch params["corner"] {
 	case "top-left":
-		originX, originY = margin, margin
+		originX, originY = margin, topMargin
 	case "top-right":
-		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), margin
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), topMargin
 	case "bottom-left":
-		originX, originY = margin, max(margin, screen.Y1-inst.Rect.H()-margin)
+		originX, originY = margin, max(topMargin, screen.Y1-inst.Rect.H()-margin)
 	case "bottom-right":
-		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), max(margin, screen.Y1-inst.Rect.H()-margin)
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), max(topMargin, screen.Y1-inst.Rect.H()-margin)
 	case "center", "middle":
-		originX, originY = (screen.W()-inst.Rect.W())/2, (screen.H()-inst.Rect.H())/2
+		originX, originY = (screen.W()-inst.Rect.W())/2, max(topMargin, (screen.H()-inst.Rect.H())/2)
 	case "top-center":
-		originX, originY = (screen.W()-inst.Rect.W())/2, margin
+		originX, originY = (screen.W()-inst.Rect.W())/2, topMargin
 	case "bottom-center":
-		originX, originY = (screen.W()-inst.Rect.W())/2, max(margin, screen.Y1-inst.Rect.H()-margin)
+		originX, originY = (screen.W()-inst.Rect.W())/2, max(topMargin, screen.Y1-inst.Rect.H()-margin)
 	case "left-center":
-		originX, originY = margin, (screen.H()-inst.Rect.H())/2
+		originX, originY = margin, max(topMargin, (screen.H()-inst.Rect.H())/2)
 	case "right-center":
-		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), (screen.H()-inst.Rect.H())/2
+		originX, originY = max(margin, screen.X1-inst.Rect.W()-margin), max(topMargin, (screen.H()-inst.Rect.H())/2)
 	}
 	if x, y := intParam(params, "toX"), intParam(params, "toY"); x != 0 && y != 0 {
 		originX, originY = x, y
@@ -560,7 +568,8 @@ func (r *Runner) dragGeometry(res *Resolution, plan Plan, inst *Instance) (gx, g
 	if originX == inst.Rect.X0 && originY == inst.Rect.Y0 {
 		return 0, 0, 0, 0, fmt.Errorf("dragging needs a destination")
 	}
-	tx, ty = gx+(originX-inst.Rect.X0), gy+(originY-inst.Rect.Y0)
+	tx = max(8, min(screen.X1-8, gx+(originX-inst.Rect.X0)))
+	ty = max(topMargin, min(screen.Y1-8, gy+(originY-inst.Rect.Y0)))
 	plan.Params = params
 	return gx, gy, tx, ty, nil
 }
