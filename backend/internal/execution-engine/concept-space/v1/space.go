@@ -66,6 +66,7 @@ type Space struct {
 
 	current  *Episode
 	episodes []EpisodeRecord
+	memory   *ConceptMemory
 }
 
 var defaultSpace struct {
@@ -154,6 +155,7 @@ func NewSpace(store Store, env string, cfg Config) (*Space, error) {
 		dirty:      map[string]bool{},
 		statDirty:  map[string]bool{},
 		prototypes: map[string][]Prototype{},
+		memory:     NewConceptMemory(),
 	}
 	registerProbers(s)
 	if err := store.SaveCatalog(s.graph); err != nil {
@@ -250,6 +252,9 @@ func (s *Space) Registry() *ProberRegistry { return s.registry }
 
 // Config returns the tunables.
 func (s *Space) Config() Config { return s.config }
+
+// Memory returns the working concept memory and world timeline.
+func (s *Space) Memory() *ConceptMemory { return s.memory }
 
 // Close flushes and closes the store.
 func (s *Space) Close() error {

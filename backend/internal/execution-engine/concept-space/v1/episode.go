@@ -178,6 +178,7 @@ type Snapshot struct {
 	Entropy    *EntropyReport `json:"entropy,omitempty"` // latest whole-screen entropy map
 	Foci       []Focus        `json:"foci,omitempty"`    // region watchers and their frequencies
 	Prototypes int            `json:"prototypes"`        // learned pixel patterns
+	Memory     *MemoryView    `json:"memory,omitempty"`  // working concept memory & world timeline
 	Thresholds struct {
 		Identify float64 `json:"identify"`
 		Hard     float64 `json:"hard"`

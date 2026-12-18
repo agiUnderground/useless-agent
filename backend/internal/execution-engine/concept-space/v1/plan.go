@@ -261,12 +261,16 @@ func outsidePoint(r Rect, screen Rect) (int, int) {
 }
 
 // onScreen reports whether any identified instance of a concept is currently
-// known (from the last full observation).
+// known (from the last full observation, or from working memory before the
+// first observation of a follow-up clause).
 func (r *Runner) onScreen(conceptID string) bool {
-	for _, inst := range r.ep.OnScreen {
-		if inst.Identified && (inst.ConceptID == conceptID || r.s.graph.IsA(inst.ConceptID, conceptID)) {
-			return true
+	if len(r.ep.OnScreen) > 0 {
+		for _, inst := range r.ep.OnScreen {
+			if inst.Identified && (inst.ConceptID == conceptID || r.s.graph.IsA(inst.ConceptID, conceptID)) {
+				return true
+			}
 		}
+		return false
 	}
-	return false
+	return len(r.s.Memory().Present(conceptID, r.s.graph)) > 0
 }

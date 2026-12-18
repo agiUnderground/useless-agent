@@ -1152,6 +1152,7 @@ func (r *Runner) evaluateSalient(obs *Observation) {
 		}
 	}
 	r.ep.OnScreen = onScreen
+	r.s.Memory().SyncObservation(obs.At, onScreen, r.s.graph)
 	if spike {
 		r.event("spike", "", "", fmt.Sprintf("entropy %.3f ≥ %.3f: concepts revalidated", entropy, r.s.config.EntropySpike))
 	}
@@ -1539,11 +1540,17 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 	}
 	r.reportAction(3, payload)
 	if payload["keyTapString"] != nil {
-		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s", plan.Goal, payload["keyTapString"]))
+		desc := fmt.Sprintf("%s: %s", plan.Goal, payload["keyTapString"])
+		r.event("act", inst.ConceptID, "", desc)
+		r.s.Memory().RecordAction(inst.ConceptID, inst.ConceptName, desc)
 	} else if plan.Primitive == "act.run" {
-		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s", plan.Goal, payload["inputString"]))
+		desc := fmt.Sprintf("%s: %s", plan.Goal, payload["inputString"])
+		r.event("act", inst.ConceptID, "", desc)
+		r.s.Memory().RecordAction(inst.ConceptID, inst.ConceptName, desc)
 	} else {
-		r.event("act", inst.ConceptID, "", fmt.Sprintf("%s: %s at (%d,%d)", plan.Goal, plan.Primitive, cx, cy))
+		desc := fmt.Sprintf("%s: %s at (%d,%d)", plan.Goal, plan.Primitive, cx, cy)
+		r.event("act", inst.ConceptID, "", desc)
+		r.s.Memory().RecordAction(inst.ConceptID, inst.ConceptName, desc)
 	}
 	if actErr == nil && plan.Params["thenClick"] == "fm.new-folder-entry" {
 		// A second click follows the first: the entry its menu offers (the
@@ -1622,6 +1629,15 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 				break
 			}
 		}
+		r.s.Memory().RecordEvent("goal-met", res.ConceptID, res.ConceptName, fmt.Sprintf("%s %s confirmed", res.ActionName, res.ConceptName), att.LatencyMs)
+		if res.ActionID == "act.open" && res.ConceptID != "display" {
+			r.s.Memory().SetFact("last.opened", res.ConceptID, res.ConceptName, 0.95, "action", 0)
+		}
+		if res.ActionID == "act.create" {
+			if name, _ := res.Params["name"].(string); name != "" {
+				r.s.Memory().SetFact("last.created", res.ConceptID, name, 0.95, "action", 0)
+			}
+		}
 		r.subtask(4, fmt.Sprintf("Expected %s observed after %dms", strings.Join(names, ", "), att.LatencyMs), false, nil)
 	} else {
 		att.Outcome = "missed"
@@ -1635,6 +1651,7 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		if att.Note == "" {
 			att.Note = "canceled"
 		}
+		r.s.Memory().RecordEvent("goal-missed", res.ConceptID, res.ConceptName, att.Note, time.Since(actStart).Milliseconds())
 		r.subtask(4, att.Note, false, nil)
 	}
 	return met, att
@@ -2429,7 +2446,7 @@ func (s *Space) Snapshot(ep *Episode) *Snapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	snap := &Snapshot{Engine: EngineInfo{Name: EngineName, FullName: EngineFullName, Version: EngineVersion}, Env: s.env, Phase: PhaseIdle, UpdatedAt: time.Now(),
-		Concepts: s.graph.ConceptCount(), Edges: len(s.graph.Edges()), Probers: []ProberView{}, Beliefs: []BeliefView{}}
+		Concepts: s.graph.ConceptCount(), Edges: len(s.graph.Edges()), Probers: []ProberView{}, Beliefs: []BeliefView{}, Memory: s.memory.Snapshot()}
 	snap.Thresholds.Identify = s.config.IdentifyThreshold
 	snap.Thresholds.Hard = s.config.HardThreshold
 	if ep == nil {

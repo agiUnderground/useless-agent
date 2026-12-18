@@ -126,3 +126,49 @@ func TestToolSubstitution(t *testing.T) {
 		t.Fatal("an absent tool was picked")
 	}
 }
+
+func TestConceptMemoryAndWorldTimeline(t *testing.T) {
+	g := SeedGraph()
+	mem := NewConceptMemory()
+	t0 := time.Now()
+
+	// Frame 1: window appears.
+	w1 := &Instance{ID: "i1", ConceptID: CWindow, ConceptName: "window", Rect: Rect{100, 100, 700, 500}, Posterior: 0.92, Identified: true}
+	mem.SyncObservation(t0, []*Instance{w1}, g)
+	if got := mem.Present(CWindow, g); len(got) != 1 || got[0].State != "present" {
+		t.Fatalf("present after appear = %+v", got)
+	}
+
+	// Action recorded, then window moves.
+	actSeq := mem.RecordAction(CWindow, "window", "drag window")
+	w1Moved := &Instance{ID: "i2", ConceptID: CWindow, ConceptName: "window", Rect: Rect{220, 150, 820, 550}, Posterior: 0.91, Identified: true}
+	mem.SyncObservation(t0.Add(time.Second), []*Instance{w1Moved}, g)
+
+	// Frame 3: window disappears.
+	mem.SyncObservation(t0.Add(2*time.Second), nil, g)
+	if got := mem.Present(CWindow, g); len(got) != 0 {
+		t.Fatalf("expected 0 present after close, got %+v", got)
+	}
+	if rem := mem.Remembered(CWindow, g); rem == nil || rem.State != "gone" {
+		t.Fatalf("remembered = %+v", rem)
+	}
+
+	// Facts and snapshot.
+	mem.SetFact("installed:spotify", "program", false, 1.0, "probe", time.Minute)
+	if f, ok := mem.GetFact("installed:spotify"); !ok || f.Value != false {
+		t.Fatalf("fact = %+v, ok=%v", f, ok)
+	}
+	snap := mem.Snapshot()
+	if snap == nil || len(snap.Timeline) < 4 {
+		t.Fatalf("timeline too short: %+v", snap)
+	}
+	foundCausalMove := false
+	for _, ev := range snap.Timeline {
+		if ev.Kind == "moved" && ev.CauseSeq == actSeq {
+			foundCausalMove = true
+		}
+	}
+	if !foundCausalMove {
+		t.Fatalf("expected causally-linked move event (causeSeq=%d), got %+v", actSeq, snap.Timeline)
+	}
+}
