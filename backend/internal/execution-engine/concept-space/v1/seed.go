@@ -907,6 +907,7 @@ func seedDesktopWorld(g *Graph) {
 	// ---- Actions: goals and primitives -----------------------------------------
 	add("act.open", "open", "make something start to exist on screen or run", KindAction, aliases("open", "launch", "start", "run", "show", "display"))
 	add("act.close", "close", "make something stop being shown", KindAction, aliases("close", "dismiss", "hide", "cancel"))
+	add("act.select", "select", "choose or highlight an item on screen", KindAction, aliases("select", "pick", "choose", "highlight", "focus"))
 	add("act.minimize", "minimize", "hide a window but keep its program running", KindAction, aliases("minimize"))
 	add("act.maximize", "maximize", "make a window fill the screen", KindAction, aliases("maximize"))
 	add("act.right-click", "right click", "press and release the right mouse button", KindAction, aliases("right click", "right-click", "context"))
@@ -936,6 +937,13 @@ func seedDesktopWorld(g *Graph) {
 	// of the scope concept; methods without a scope are generic. The engine
 	// tries the most probable method first and falls back to the next one.
 	e("act.open", "act.click", RelMeans, 0.85, nil)
+	e("act.select", "act.click", RelMeans, 0.9, map[string]any{"note": "clicking an item selects it"})
+	e("desktop.icon", "act.select", RelAffords, 0.95, nil)
+	e("folder", "act.select", RelAffords, 0.9, nil)
+	e("file", "act.select", RelAffords, 0.9, nil)
+	e("desktop.window", "act.select", RelAffords, 0.85, nil)
+	e("desktop.button", "act.select", RelAffords, 0.8, nil)
+	e("desktop.icon", "change", RelExpect, 0.85, map[string]any{"after": []string{"act.select", "act.click"}, "minMs": 50, "maxMs": 1500})
 	e("act.open", "act.double-click", RelMeans, 0.6, map[string]any{"scope": "desktop.icon"})
 	e("act.close", "act.key", RelMeans, 0.9, map[string]any{"scope": "desktop.menu", "key": "esc"})
 	e("act.close", "act.click", RelMeans, 0.5, map[string]any{"scope": "desktop.menu", "where": "outside"})

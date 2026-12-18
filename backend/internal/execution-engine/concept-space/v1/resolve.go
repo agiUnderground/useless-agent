@@ -574,6 +574,17 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 				objectPhrase, objectAt = m.phrase, m.at
 			}
 		}
+		// "select an icon of the folder": when an icon is explicitly named alongside
+		// what it represents (folder/file/program), a click/select acts on the icon.
+		if actionID == "act.select" || actionID == "act.click" || actionID == "act.right-click" || actionID == "act.double-click" {
+			for _, m := range matches {
+				if m.c.ID == CIcon && target.ID != CIcon && m.at < objectAt {
+					target = m.c
+					objectPhrase, objectAt = m.phrase, m.at
+					break
+				}
+			}
+		}
 	}
 
 	// Keys are named by the request only for key goals, for a bare key
@@ -785,10 +796,10 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	// nothing provides it, through the nearest kind that can be acted on.
 	// A named, actionable concept is kept as named even when no way for the
 	// goal is known yet ("set the wallpaper to blue" stays the wallpaper).
-	// A filesystem search ("find config.json in file system") stays on the
-	// file/folder/file-system target rather than opening the file manager.
+	// A filesystem search ("find config.json in file system") or selecting an
+	// icon/folder on screen stays on that target rather than opening a provider.
 	isFindQuery := (actionID == "act.find" || actionID == "act.search") && params["query"] != nil
-	if !isFindQuery && (!target.Taskable || (actionID != "" && actionID != "act.set" && !affords(g, target.ID, actionID) && providerOf(g, target, actionID) != nil)) {
+	if !isFindQuery && actionID != "act.select" && (!target.Taskable || (actionID != "" && actionID != "act.set" && !affords(g, target.ID, actionID) && providerOf(g, target, actionID) != nil)) {
 		if provider := providerOf(g, target, actionID); provider != nil {
 			reason = fmt.Sprintf("%s is provided by %s", target.Name, provider.Name)
 			target = provider

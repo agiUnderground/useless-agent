@@ -471,6 +471,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	if (res.ActionID == "act.find" || res.ActionID == "act.search") && res.Params["query"] != nil {
 		return r.findInFilesystem(ctx, res)
 	}
+	// Showing the time / panel clock ("show time", "show time on the panel", "what time is it").
+	if (res.ConceptID == "de.panel-clock" || res.ConceptID == "time") && (res.ActionID == "act.open" || res.ActionID == "act.click") {
+		return r.showTime(ctx, res)
+	}
 	// Closing everything or closing/minimizing N windows.
 	switch res.ActionID {
 	case "act.close":
@@ -1908,7 +1912,7 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 			}
 			for _, e := range pending {
 				if e.ConceptID == "change" {
-					if frameChanged(obs) {
+					if frameChanged(obs) || rectChanged(obs, inst.Rect) {
 						e.Status = "met"
 						e.ActualMs = time.Since(actStart).Milliseconds()
 						e.Posterior = 1
@@ -2254,6 +2258,40 @@ func frameChanged(obs *Observation) bool {
 		}
 	}
 	return changed >= 6
+}
+
+// rectChanged reports whether pixels inside r (e.g. a selected icon, checkbox,
+// or focused button) changed relative to the pre-action reference frame.
+func rectChanged(obs *Observation, r Rect) bool {
+	if obs == nil || r.Empty() {
+		return false
+	}
+	ref := obs.DiffRef
+	if ref == nil {
+		ref = obs.Prev()
+	}
+	if ref == nil || ref.W != obs.W || ref.H != obs.H {
+		return false
+	}
+	box := r.Pad(8).Clamp(obs.W, obs.H)
+	if box.W() < 4 || box.H() < 4 {
+		return false
+	}
+	const grid = 5
+	pxA := &Pixels{obs: obs, prober: "pixel.verify"}
+	pxB := &Pixels{obs: ref, prober: "pixel.verify"}
+	changed, total := 0, 0
+	for gy := 0; gy < grid; gy++ {
+		y := box.Y0 + (gy*2+1)*box.H()/(grid*2)
+		for gx := 0; gx < grid; gx++ {
+			x := box.X0 + (gx*2+1)*box.W()/(grid*2)
+			total++
+			if dist(pxA.At(x, y), pxB.At(x, y)) > 24 {
+				changed++
+			}
+		}
+	}
+	return total > 0 && changed*100 >= total*15
 }
 
 func pendingExpectations(exps []*ExpectationState) []*ExpectationState {

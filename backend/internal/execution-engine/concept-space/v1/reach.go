@@ -186,9 +186,39 @@ func (r *Runner) closeAfter(ctx context.Context, plan Plan) {
 	}
 }
 
+// activeDE returns the detected desktop environment (from the graph, working
+// memory, on-screen env prober, or standard XDG environment variables).
+func (r *Runner) activeDE() string {
+	if de := strings.ToLower(r.s.graph.DE()); de != "" {
+		return de
+	}
+	if f, ok := r.s.Memory().GetFact("env.de"); ok {
+		if s, ok := f.Value.(string); ok && s != "" {
+			return strings.ToLower(s)
+		}
+	}
+	for _, envVar := range []string{"XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "XDG_SESSION_DESKTOP"} {
+		v := strings.ToLower(os.Getenv(envVar))
+		switch {
+		case strings.Contains(v, "kde") || strings.Contains(v, "plasma"):
+			return "kde"
+		case strings.Contains(v, "xfce"):
+			return "xfce"
+		case strings.Contains(v, "gnome"):
+			return "gnome"
+		case strings.Contains(v, "mate"):
+			return "mate"
+		case strings.Contains(v, "cinnamon"):
+			return "cinnamon"
+		}
+	}
+	return ""
+}
+
 // commandsFor lists the command lines that do what the way is for, most
-// likely first: the target's `done-by` edges (and those of its kinds),
-// skipping commands that need an environment that is not this one.
+// likely first: the target's (and action's) `done-by` edges, prioritized by
+// whether the command's binary is actually installed on this machine and
+// whether it matches the active desktop environment.
 func (r *Runner) commandsFor(res *Resolution, plan Plan) []string {
 	if !plan.Command {
 		return nil
@@ -197,37 +227,89 @@ func (r *Runner) commandsFor(res *Resolution, plan Plan) []string {
 	if res.ActionID == "act.set" {
 		target = res.ConceptID
 	}
+	de := r.activeDE()
 	type cand struct {
-		cmd  string
-		p    float64
-		edge *Edge
-		skip bool
-		why  string
+		cmd       string
+		p         float64
+		edge      *Edge
+		installed bool
+		deMatch   int // 2 = matches active DE, 1 = generic, 0 = other DE
+		skip      bool
+		why       string
 	}
 	var cands []cand
 	seen := map[string]bool{}
-	for _, cid := range append([]string{target}, r.s.graph.Lineage(target)...) {
+	sources := append([]string{target}, r.s.graph.Lineage(target)...)
+	if res.ActionID != "" {
+		sources = append(sources, res.ActionID)
+	}
+	for _, cid := range sources {
 		for _, e := range r.s.graph.Out(cid, RelDoneBy) {
 			cmd := e.MetaString("cmd")
 			if cmd == "" || seen[cmd] {
 				continue
 			}
+			// If an edge is scoped to a specific action (e.g. act.update vs act.upgrade),
+			// only use it for that action.
+			if ea := e.MetaString("action"); ea != "" && res.ActionID != "" && ea != res.ActionID {
+				continue
+			}
 			seen[cmd] = true
-			c := cand{cmd: cmd, p: r.s.EdgeProb(e), edge: e}
-			if req := e.MetaString("requires"); req != "" && req != "none" && !r.onScreen(req) {
-				c.skip = true
-				c.why = req
+			c := cand{cmd: cmd, p: r.s.EdgeProb(e), edge: e, deMatch: 1}
+			req := strings.ToLower(e.MetaString("requires"))
+			if req != "" && req != "none" {
+				if de != "" && req == de {
+					c.deMatch = 2
+				} else if r.onScreen(req) {
+					c.deMatch = 2
+				} else if de != "" && (req == "xfce" || req == "kde" || req == "gnome" || req == "mate" || req == "cinnamon") {
+					c.deMatch = 0
+					c.skip = true
+					c.why = req
+				} else {
+					c.deMatch = 0
+				}
+			}
+			// Check whether the command's binary is installed locally.
+			first := ""
+			if fields := strings.Fields(cmd); len(fields) > 0 {
+				first = fields[0]
+			}
+			if strings.HasPrefix(first, "{") {
+				c.installed = true // template resolved later by fillCommand
+			} else if first != "" {
+				c.installed = toolAvailable(first)
 			}
 			cands = append(cands, c)
 		}
 	}
-	sort.SliceStable(cands, func(i, j int) bool { return cands[i].p > cands[j].p })
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].installed != cands[j].installed {
+			return cands[i].installed
+		}
+		if cands[i].deMatch != cands[j].deMatch {
+			return cands[i].deMatch > cands[j].deMatch
+		}
+		return cands[i].p > cands[j].p
+	})
+	// Check if at least one non-skipped command is installed locally; if so,
+	// drop uninstalled commands so we never waste seconds on missing binaries.
+	anyInstalled := false
+	for _, c := range cands {
+		if !c.skip && c.installed {
+			anyInstalled = true
+			break
+		}
+	}
 	var out []string
 	for _, c := range cands {
 		if c.skip {
 			if concept, ok := r.s.graph.Get(c.why); ok {
 				r.event("plan", target, "", fmt.Sprintf("command %q skipped: for %s", c.cmd, concept.Name))
 			}
+			continue
+		}
+		if anyInstalled && !c.installed {
 			continue
 		}
 		out = append(out, c.cmd)

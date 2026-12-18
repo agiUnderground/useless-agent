@@ -511,6 +511,11 @@ func (c *dockerClient) create(src *containerInspect, net *networkInspect, name, 
 		"User":       src.Config.User,
 		"HostConfig": map[string]any{
 			"PidsLimit": pidsLimit,
+			// Never throttle CPU via cgroups; give desktop apps (KDE/Qt/X11)
+			// generous /dev/shm (512 MiB instead of Docker's 64 MiB default).
+			"NanoCpus":  int64(0),
+			"CpuQuota":  int64(0),
+			"ShmSize":   int64(512 << 20),
 			"Binds":     []string{name + ":/data"},
 			// Same resolvers as the template (e.g. compose dns: 1.1.1.1 ...).
 			// Every desktop is created by this one function, so Xfce and KDE

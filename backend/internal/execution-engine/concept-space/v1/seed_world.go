@@ -207,7 +207,6 @@ func seedTheWorld(g *Graph) {
 		{"de.xfconf", "xfconf", "xfconf,xfconf-query,xfce settings store", "Xfce's settings store", ""},
 		{"de.gsettings", "gsettings", "gsettings,dconf,gsettings schemas", "GNOME's settings store", ""},
 		{"de.kconfig", "kconfig", "kconfig,kwriteconfig5,kwriteconfig6", "KDE's settings store", ""},
-		{"de.panel-clock", "clock", "clock,panel clock,time applet", "the time shown on a panel", ""},
 		{"de.workspace-switcher", "workspace switcher", "workspace switcher,pager,virtual desktop switcher", "the control that switches virtual desktops", ""},
 		{"de.show-desktop", "show desktop button", "show desktop button,show desktop", "the button that hides all windows", ""},
 		{"de.app-grid", "applications grid", "applications grid,app grid,all apps,all applications", "a grid of every installed program", ""},
@@ -798,6 +797,39 @@ func seedTheWorld(g *Graph) {
 	e("act.install", "package-repository", RelRequires, 0.8, nil)
 	e("act.uninstall", "program", RelExcludes, 0.9, nil)
 	e("act.upgrade", "act.update", RelRequires, 0.8, nil)
+	// Package management: update and upgrade work through whichever package
+	// manager is installed on the computer.
+	for _, cid := range []string{"term.package", "term.package-manager", "operating-system", "computer", "display"} {
+		e(cid, "act.update", RelAffords, 0.9, nil)
+		e(cid, "act.upgrade", RelAffords, 0.9, nil)
+	}
+	e("act.update", "act.run", RelMeans, 0.9, map[string]any{"host": true, "command": true, "verify": "exit", "note": "refresh the system package index"})
+	e("act.upgrade", "act.run", RelMeans, 0.9, map[string]any{"host": true, "command": true, "verify": "exit", "note": "update and upgrade installed packages"})
+	for _, cid := range []string{"act.update", "term.package", "term.package-manager"} {
+		e(cid, "command", RelDoneBy, 0.9, map[string]any{"cmd": "apt-get update", "action": "act.update"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "dnf check-update || true", "action": "act.update"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "pacman -Sy --noconfirm", "action": "act.update"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "zypper refresh", "action": "act.update"})
+	}
+	for _, cid := range []string{"act.upgrade", "term.package", "term.package-manager"} {
+		e(cid, "command", RelDoneBy, 0.9, map[string]any{"cmd": "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y", "action": "act.upgrade"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "dnf upgrade -y", "action": "act.upgrade"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "pacman -Syu --noconfirm", "action": "act.upgrade"})
+		e(cid, "command", RelDoneBy, 0.75, map[string]any{"cmd": "zypper update -y", "action": "act.upgrade"})
+	}
+	// Panel clock is a panel item that shows the current time and opens a calendar/time popup on click.
+	add("de.panel-clock", "clock", "the time shown on a panel", KindDesktop, "desktop.panel-item", "clock", "panel clock", "time applet", "time", "current time", "the time", "digital clock", "clock widget")
+	if c, ok := g.Get("de.panel-clock"); ok {
+		c.Probers = append(c.Probers, "pixel.panel-clock")
+		c.Prior = 0.65
+		c.FalsePositive = 0.08
+		c.Taskable = true
+	}
+	e("de.panel-clock", "time", RelShows, 0.95, nil)
+	e("de.panel-clock", "rel.inside", RelLocated, 0.95, map[string]any{"of": "desktop.panel"})
+	e("de.panel-clock", "act.open", RelAffords, 0.9, nil)
+	e("de.panel-clock", "act.click", RelAffords, 0.95, nil)
+	e("de.panel-clock", "desktop.popup", RelExpect, 0.8, map[string]any{"after": []string{"act.click", "act.open"}, "minMs": 100, "maxMs": 2000})
 	e("net.download", "net.connection", RelRequires, 0.98, nil)
 	e("net.download", "file", RelCauses, 0.95, map[string]any{"note": "downloading makes a file exist here"})
 	e("net.download", "act.search", RelRequires, 0.5, map[string]any{"optional": true, "note": "one must first find where"})

@@ -3,6 +3,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+    shm_size: 512m
     # Use public resolvers instead of the host's flaky chain
     # (systemd-resolved -> libvirt 192.168.122.1), which intermittently returns
     # SERVFAIL and failed whole LLM tasks ("server misbehaving").

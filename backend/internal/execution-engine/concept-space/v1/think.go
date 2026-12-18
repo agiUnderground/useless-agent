@@ -745,3 +745,27 @@ func (r *Runner) findInFilesystem(ctx context.Context, res *Resolution) error {
 	r.s.Memory().RecordEvent("goal-met", res.ConceptID, res.ConceptName, msg, durMs)
 	return r.finish("completed", msg)
 }
+
+// showTime handles requests to show the current time or open the panel clock:
+// clicks the recognized panel clock applet if present on screen (opening the
+// desktop's clock/calendar popup) and always reports the current local time.
+func (r *Runner) showTime(ctx context.Context, res *Resolution) error {
+	now := time.Now()
+	formatted := now.Format("15:04:05 MST (Mon, 02 Jan 2006)")
+	r.s.Memory().SetFact("current.time", "de.panel-clock", formatted, 1.0, "probe", 15*time.Second)
+
+	if obs := r.observe(ctx, true); obs != nil && r.deps.Actuator != nil {
+		if clk := r.recognize(ctx, "de.panel-clock"); clk != nil {
+			cx, cy := clk.Rect.Center()
+			r.s.Memory().RecordAction("de.panel-clock", "clock", fmt.Sprintf("click panel clock at (%d,%d)", cx, cy))
+			if err := r.deps.Actuator.Click(ctx, cx, cy); err == nil {
+				r.event("act", "de.panel-clock", "pixel.panel-clock", fmt.Sprintf("clicked panel clock at (%d,%d)", cx, cy))
+				r.s.Memory().RecordEvent("goal-met", "de.panel-clock", "clock", "time: "+formatted, 0)
+				return r.finish("completed", fmt.Sprintf("current time: %s (opened panel clock at %d,%d)", formatted, cx, cy))
+			}
+		}
+	}
+	r.event("met", "de.panel-clock", "env.clock", "current time: "+formatted)
+	r.s.Memory().RecordEvent("goal-met", "de.panel-clock", "clock", "time: "+formatted, 0)
+	return r.finish("completed", fmt.Sprintf("current time: %s", formatted))
+}

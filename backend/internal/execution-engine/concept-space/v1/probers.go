@@ -38,6 +38,7 @@ func registerProbers(s *Space) {
 	r.Register(&lockScreenProber{})
 	r.Register(&workingAreaProber{})
 	r.Register(&launcherProber{})
+	r.Register(&panelClockProber{})
 }
 
 // lettersProber reads the text of every label from its pixels (geometric
@@ -2558,6 +2559,77 @@ func (p workingAreaProber) Probe(ctx context.Context, obs *Observation, px *Pixe
 		}
 		out = append(out, &Evidence{ConceptID: "fm.working-area", ProberID: p.ID(), Conf: 0.78, Rect: area, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "of": w.ID, "clickRect": rectDetails(empty)}})
+	}
+	return out, nil
+}
+
+// panelClockProber locates the clock widget on a desktop panel: on KDE Plasma,
+// Xfce, MATE and Cinnamon it sits at the right end of the panel; on GNOME at
+// the horizontal center of the top bar.
+type panelClockProber struct{}
+
+func (panelClockProber) ID() string   { return "pixel.panel-clock" }
+func (panelClockProber) Kind() string { return "pixel" }
+func (panelClockProber) Desc() string {
+	return "Finds the clock applet on the desktop panel (rightmost panel item on KDE/Xfce/MATE, centered on GNOME)."
+}
+func (panelClockProber) Needs() []string { return []string{"desktop.panel"} }
+
+func (p panelClockProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope Scope) ([]*Evidence, error) {
+	panels := obs.Evidence("desktop.panel")
+	if len(panels) == 0 {
+		return nil, nil
+	}
+	de := ""
+	if scope.Space != nil {
+		de = strings.ToLower(scope.Space.graph.DE())
+	}
+	items := obs.Evidence("desktop.panel-item")
+	var out []*Evidence
+	for _, pn := range panels {
+		pr := pn.Rect.Clamp(obs.W, obs.H)
+		if pr.W() < 200 || pr.H() < 16 {
+			continue
+		}
+		var best Rect
+		if de == "gnome" {
+			mid := pr.X0 + pr.W()/2
+			bestDist := pr.W()
+			for _, it := range items {
+				if !pr.Pad(4).Overlaps(it.Rect) {
+					continue
+				}
+				cx, _ := it.Rect.Center()
+				if d := abs64(cx - mid); d < bestDist {
+					bestDist = d
+					best = it.Rect
+				}
+			}
+			if best.Empty() {
+				best = Rect{X0: mid - 60, Y0: pr.Y0, X1: mid + 60, Y1: pr.Y1}.Clamp(obs.W, obs.H)
+			}
+		} else {
+			// Rightmost panel item (KDE Plasma / Xfce / MATE / Cinnamon).
+			for _, it := range items {
+				if !pr.Pad(4).Overlaps(it.Rect) {
+					continue
+				}
+				if it.Rect.X0 >= pr.X0+pr.W()*65/100 && (best.Empty() || it.Rect.X1 > best.X1) {
+					best = it.Rect
+				}
+			}
+			if best.Empty() {
+				// Fallback to the right corner of the panel where clocks live.
+				w := min(110, max(56, pr.W()/16))
+				best = Rect{X0: pr.X1 - w - 6, Y0: pr.Y0, X1: pr.X1 - 4, Y1: pr.Y1}.Clamp(obs.W, obs.H)
+			}
+		}
+		if !best.Empty() {
+			out = append(out, &Evidence{
+				ConceptID: "de.panel-clock", ProberID: p.ID(), Conf: 0.8, Rect: best, At: time.Now(),
+				Details: map[string]any{"shape": "rectangle", "shapeConf": 0.85, "static": true, "panel": pn.ID},
+			})
+		}
 	}
 	return out, nil
 }

@@ -3,6 +3,7 @@ package conceptspace
 import (
 	"context"
 	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,6 +261,76 @@ func TestCoreWorkflows(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("expected mkdir for %q, got commands=%v detail=%q", wantPath, act.commands, rep.detail)
+		}
+	})
+}
+
+func TestElasticDesktopTasks(t *testing.T) {
+	// 1. "select an icon of the folder on the screen" resolves to desktop.icon + act.select and clicks it.
+	t.Run("select_folder_icon", func(t *testing.T) {
+		s := newTestSpace(t)
+		res := ResolveLocal(s.Graph(), "select an icon of the folder on the screen")
+		if res == nil || (res.ActionID != "act.select" && res.ActionID != "act.click") || res.ConceptID != CIcon {
+			t.Fatalf("select folder icon → %+v", res)
+		}
+		img0 := newSynthScreen(1920, 1080).withDesktopIcon(Rect{120, 140, 168, 188}).img
+		img1 := newSynthScreen(1920, 1080).withDesktopIcon(Rect{120, 140, 168, 188}).img
+		fill(img1, Rect{120, 140, 168, 188}, color.RGBA{90, 140, 220, 255}) // selection highlight change
+		src := &frameSource{frames: []image.Image{img0, img1}}
+		act := &fakeActuator{advance: src.advance}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "sel", Request: "select an icon of the folder on the screen", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" || len(act.clicks) == 0 {
+			t.Fatalf("status=%q detail=%q clicks=%v", rep.status, rep.detail, act.clicks)
+		}
+	})
+
+	// 2. "show time on the panel" locates the panel clock, clicks it, and reports local time.
+	t.Run("show_time_on_panel", func(t *testing.T) {
+		s := newTestSpace(t)
+		img := newSynthScreen(1920, 1080).withPanel().img
+		act := &fakeActuator{}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "clock", Request: "show time on the panel", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: func(ctx context.Context) (image.Image, error) { return img, nil }, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" || !strings.Contains(rep.detail, "current time:") {
+			t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+		}
+		if len(act.clicks) == 0 || act.clicks[0][0] < 1700 {
+			t.Fatalf("expected click on right panel clock, got clicks=%v", act.clicks)
+		}
+	})
+
+	// 3. "update packages" resolves cleanly and selects an update command.
+	t.Run("update_packages", func(t *testing.T) {
+		s := newTestSpace(t)
+		res := ResolveLocal(s.Graph(), "update packages")
+		if res == nil || (res.ActionID != "act.update" && res.ActionID != "act.upgrade") {
+			t.Fatalf("update packages → %+v", res)
+		}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "upd", Request: "update packages", Reporter: &fakeReporter{}, Actuator: &fakeActuator{}, NoSentinel: true})
+		cmds := r.commandsFor(res, Plan{Command: true})
+		if len(cmds) == 0 {
+			t.Fatalf("no package update commands found for %+v", res)
+		}
+	})
+
+	// 4. KDE activeDE via ConceptMemory selects dolphin without needing kde onScreen.
+	t.Run("kde_file_manager_command_priority", func(t *testing.T) {
+		s := newTestSpace(t)
+		s.Memory().SetFact("env.de", "kde", "kde", 1.0, "probe", 0)
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "kde-fm", Request: "open file manager", Reporter: &fakeReporter{}, Actuator: &fakeActuator{}, NoSentinel: true})
+		if r.activeDE() != "kde" {
+			t.Fatalf("activeDE = %q, want kde", r.activeDE())
+		}
+		cmds := r.commandsFor(&Resolution{ConceptID: "desktop.file-manager", ActOn: "desktop.file-manager", ActionID: "act.open"}, Plan{Command: true})
+		for _, c := range cmds {
+			if strings.Contains(c, "thunar") || strings.Contains(c, "exo-open") {
+				t.Fatalf("xfce command %q should be skipped on KDE: %v", c, cmds)
+			}
 		}
 	})
 }
