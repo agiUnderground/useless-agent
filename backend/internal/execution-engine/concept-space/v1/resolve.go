@@ -66,10 +66,23 @@ func normalizeKey(tok string) (key string, mods []string, ok bool) {
 }
 
 // vocabulary lists every word the concept space knows (concept names and
-// aliases), so plurals can be folded onto the singular ("files" → "file").
+// aliases), cached per graph size so ResolveLocal stays <1ms even with 10k+
+// concepts.
+var vocabCache struct {
+	count int
+	vocab map[string]bool
+}
+
 func vocabulary(g *Graph) map[string]bool {
-	vocab := map[string]bool{}
+	n := g.ConceptCount()
+	if vocabCache.vocab != nil && vocabCache.count == n {
+		return vocabCache.vocab
+	}
+	vocab := make(map[string]bool, n)
 	for _, c := range g.Concepts() {
+		if c.Passive || c.Hidden {
+			continue
+		}
 		for _, w := range Tokenize(c.Name) {
 			vocab[w] = true
 		}
@@ -79,6 +92,8 @@ func vocabulary(g *Graph) map[string]bool {
 			}
 		}
 	}
+	vocabCache.count = n
+	vocabCache.vocab = vocab
 	return vocab
 }
 

@@ -134,33 +134,50 @@ CREATE TABLE IF NOT EXISTS prototypes (
 // Close closes the database.
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
-// SaveCatalog upserts concepts and edges.
+// SaveCatalog upserts concepts and edges using prepared statements, skipping
+// the write when the persisted catalog already matches the graph size.
 func (s *SQLiteStore) SaveCatalog(g *Graph) error {
+	var cCount, eCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM concepts`).Scan(&cCount); err == nil {
+		if err2 := s.db.QueryRow(`SELECT COUNT(*) FROM edges`).Scan(&eCount); err2 == nil {
+			if cCount == g.ConceptCount() && eCount == len(g.Edges()) && cCount > 0 {
+				return nil
+			}
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
+	cStmt, err := tx.Prepare(`INSERT INTO concepts(id,name,description,kind,prior,false_positive,json,seeded_at) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, kind=excluded.kind, prior=excluded.prior, false_positive=excluded.false_positive, json=excluded.json, seeded_at=excluded.seeded_at`)
+	if err != nil {
+		return err
+	}
+	defer cStmt.Close()
 	for _, c := range g.Concepts() {
 		raw, _ := json.Marshal(c)
-		if _, err := tx.Exec(`INSERT INTO concepts(id,name,description,kind,prior,false_positive,json,seeded_at) VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, kind=excluded.kind, prior=excluded.prior, false_positive=excluded.false_positive, json=excluded.json, seeded_at=excluded.seeded_at`,
-			c.ID, c.Name, c.Description, c.Kind, c.Prior, c.FalsePositive, string(raw), now); err != nil {
+		if _, err := cStmt.Exec(c.ID, c.Name, c.Description, c.Kind, c.Prior, c.FalsePositive, string(raw), now); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM edges`); err != nil {
 		return err
 	}
+	eStmt, err := tx.Prepare(`INSERT INTO edges(id,from_concept,to_concept,relation,p,optional,meta) VALUES(?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer eStmt.Close()
 	for _, e := range g.Edges() {
 		meta, _ := json.Marshal(e.Meta)
 		optional := 0
 		if e.Optional {
 			optional = 1
 		}
-		if _, err := tx.Exec(`INSERT INTO edges(id,from_concept,to_concept,relation,p,optional,meta) VALUES(?,?,?,?,?,?,?)`,
-			e.ID, e.From, e.To, e.Relation, e.P, optional, string(meta)); err != nil {
+		if _, err := eStmt.Exec(e.ID, e.From, e.To, e.Relation, e.P, optional, string(meta)); err != nil {
 			return err
 		}
 	}
