@@ -47,3 +47,45 @@ func TestCloseAloneClosesEverything(t *testing.T) {
 		t.Fatalf("close → %+v", res)
 	}
 }
+
+func TestSemanticParsingRich(t *testing.T) {
+	g := SeedGraph()
+
+	// Create dir with case/symbols + path + concept-colliding name.
+	if res := ResolveLocal(g, "create dir with name My_Project-1 in /tmp"); res == nil || res.ActionID != "act.create" || res.ConceptID != "folder" || res.Params["name"] != "My_Project-1" || res.Params["path"] != "/tmp" {
+		t.Fatalf("create dir with name+path → %+v", res)
+	}
+	if res := ResolveLocal(g, "create a folder named photos"); res == nil || res.ActionID != "act.create" || res.ConceptID != "folder" || res.Params["name"] != "photos" {
+		t.Fatalf("create folder named photos → %+v", res)
+	}
+	if res := ResolveLocal(g, "create dir foo_bar"); res == nil || res.ActionID != "act.create" || res.ConceptID != "folder" || res.Params["name"] != "foo_bar" {
+		t.Fatalf("create dir direct → %+v", res)
+	}
+
+	// Close N windows.
+	if res := ResolveLocal(g, "close 3 windows"); res == nil || res.ActionID != "act.close" || res.ConceptID != CWindow || res.Params["count"] != 3 {
+		t.Fatalf("close 3 windows → %+v", res)
+	}
+	if res := ResolveLocal(g, "close two windows"); res == nil || res.ActionID != "act.close" || res.ConceptID != CWindow || res.Params["count"] != 2 {
+		t.Fatalf("close two windows → %+v", res)
+	}
+
+	// Find in filesystem.
+	if res := ResolveLocal(g, "find config.json in file system"); res == nil || (res.ActionID != "act.find" && res.ActionID != "act.search") || res.Params["query"] != "config.json" || res.Params["path"] != "/" {
+		t.Fatalf("find in fs → %+v", res)
+	}
+	if res := ResolveLocal(g, "search for notes.txt in Documents"); res == nil || (res.ActionID != "act.find" && res.ActionID != "act.search") || res.Params["query"] != "notes.txt" || res.Params["path"] != "~/Documents" {
+		t.Fatalf("search in Documents → %+v", res)
+	}
+
+	// Launch unknown / uninstalled app.
+	if res := ResolveLocal(g, "launch nonexistentapp123"); res == nil || res.ActionID != "act.open" || res.Params["name"] != "nonexistentapp123" || res.Params["unknownProgram"] != true {
+		t.Fatalf("launch unknown app → %+v", res)
+	}
+
+	// Clauses preserve case for filenames.
+	cls := Clauses("open file manager and create dir MyFolder_2")
+	if len(cls) != 2 || cls[0] != "open file manager" || cls[1] != "create dir MyFolder_2" {
+		t.Fatalf("clauses = %#v", cls)
+	}
+}

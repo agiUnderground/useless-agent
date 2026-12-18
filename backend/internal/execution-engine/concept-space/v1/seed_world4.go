@@ -11,7 +11,7 @@ import (
 // performs, relations between things, and the popular programs.
 // fmAskable are the file-manager things a request can be about.
 var fmAskable = map[string]bool{"trash": true, "restore": true, "show hidden files": true, "sort by name": true, "sort by size": true, "sort by date": true,
-	"open in terminal": true, "open with": true, "copy path": true, "extract here": true, "compress": true, "new document": true, "duplicate file": true,
+	"open in terminal": true, "copy path": true, "extract here": true, "compress": true, "new document": true, "duplicate file": true,
 	"bookmarks": true, "recent files": true, "hidden file": true, "hidden folder": true}
 
 func seedTheWorld4(g *Graph) {

@@ -111,6 +111,20 @@ func lemmatize(w string, vocab map[string]bool) string {
 		if strings.HasSuffix(w, "s") && len(w) > 3 && vocab[w[:len(w)-1]] {
 			return w[:len(w)-1]
 		}
+		// An inflected verb ("scrolling" in "smooth scrolling") still folds
+		// onto its base action word ("scroll") so action recognition works.
+		if strings.HasSuffix(w, "ing") && len(w) > 4 {
+			stem := w[:len(w)-3]
+			if actionWords_[stem] {
+				return stem
+			}
+			if actionWords_[stem+"e"] {
+				return stem + "e"
+			}
+			if n := len(stem); n >= 2 && stem[n-1] == stem[n-2] && actionWords_[stem[:n-1]] {
+				return stem[:n-1]
+			}
+		}
 		return w
 	}
 	if base, ok := irregularLemmas[w]; ok && vocab[base] {
@@ -165,29 +179,43 @@ func lemmatize(w string, vocab map[string]bool) string {
 
 // clauseSplit separates a request into the tasks it names, in order:
 // "open a menu and click settings" is two tasks, the second after the first.
-var clauseSplit = regexp.MustCompile(`\s+(?:and|then|afterwards|after that|and then)\s+|\s*[;,]\s*|\s+then\s+`)
+var clauseSplit = regexp.MustCompile(`(?i)\s+(?:and\s+then|and|then|afterwards|after\s+that)\s+|\s*[;,]\s*`)
 
 // debugResolve traces the request resolver.
 var debugResolve = false
 
-// Clauses splits a request into its tasks; conjunctions inside a name
-// ("drag and drop") are not separations, so a clause must carry a goal of
-// its own to count.
+// Clauses splits a request into its tasks while preserving original case
+// (important for filenames, paths, and text to type); conjunctions inside a
+// name ("drag and drop") are not separations, so a clause must carry a goal
+// of its own to count.
 func Clauses(text string) []string {
-	// Some actions are named with "and" of their own.
-	for i, p := range []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take"} {
-		text = strings.ReplaceAll(strings.ToLower(text), p, fmt.Sprintf("\x00%d\x00", i))
+	protected := []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take", "find and replace"}
+	// Replace protected phrases case-insensitively while preserving original text.
+	work := text
+	origSaved := make([]string, len(protected))
+	for i, p := range protected {
+		re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(p))
+		work = re.ReplaceAllStringFunc(work, func(m string) string {
+			origSaved[i] = m
+			return fmt.Sprintf("\x00%d\x00", i)
+		})
 	}
-	parts := clauseSplit.Split(text, -1)
+	parts := clauseSplit.Split(work, -1)
 	for i := range parts {
-		for j, p := range []string{"drag and drop", "copy and paste", "cut and paste", "back and forth", "give and take"} {
-			parts[i] = strings.ReplaceAll(parts[i], fmt.Sprintf("\x00%d\x00", j), p)
+		for j, p := range protected {
+			repl := origSaved[j]
+			if repl == "" {
+				repl = p
+			}
+			parts[i] = strings.ReplaceAll(parts[i], fmt.Sprintf("\x00%d\x00", j), repl)
 		}
 		// A clause may still start with its conjunction ("then close it").
 		parts[i] = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(parts[i]), " ,;"))
+		lower := strings.ToLower(parts[i])
 		for _, lead := range []string{"then ", "and ", "afterwards ", "after that ", "also ", "next "} {
-			if strings.HasPrefix(parts[i], lead) {
-				parts[i] = strings.TrimSpace(strings.TrimPrefix(parts[i], lead))
+			if strings.HasPrefix(lower, lead) {
+				parts[i] = strings.TrimSpace(parts[i][len(lead):])
+				lower = strings.ToLower(parts[i])
 			}
 		}
 	}
@@ -429,18 +457,73 @@ func primaryAffordance(g *Graph, conceptID string) (string, string, bool) {
 // aliases and key names name the goal. Without an object the whole display is
 // the target ("press escape").
 func ResolveLocal(g *Graph, text string) *Resolution {
-	tokens := Tokenize(text)
+	// Strip quoted literals and explicit name values ("named photos",
+	// "called terminal") before matching objects/actions so user-supplied
+	// names never hijack the target concept or action.
+	matchText := quoted.ReplaceAllString(text, " ")
+	if loc := reNamedPhrase.FindStringIndex(matchText); loc != nil {
+		// Keep any trailing path clause ("in /tmp") while hiding the literal name.
+		tail := ""
+		if pm := reExplicitPath.FindString(matchText[loc[0]:]); pm != "" {
+			tail = " " + pm
+		}
+		matchText = matchText[:loc[0]] + tail
+	}
+	tokens := Tokenize(matchText)
+	if len(tokens) == 0 {
+		tokens = Tokenize(text)
+	}
 	if len(tokens) == 0 {
 		return nil
+	}
+
+	vocab := vocabulary(g)
+	for i, w := range tokens {
+		tokens[i] = lemmatize(w, vocab)
+	}
+
+	// Goal first: the longest action alias phrase in the request. Knowing the
+	// action span prevents single-word action verbs ("open", "find", "scroll")
+	// from accidentally matching unrelated objects whose aliases collapse to
+	// that verb.
+	actionID, actionName := "", ""
+	var actionPhrase []string
+	actionAt := -1
+	for _, a := range g.Concepts() {
+		if a.Kind != KindAction {
+			continue
+		}
+		for _, alias := range a.Aliases {
+			phrase := lemmatizeAll(Tokenize(alias), vocab)
+			if len(phrase) == 0 {
+				continue
+			}
+			at, ok := containsPhrase(tokens, phrase)
+			if !ok {
+				continue
+			}
+			// "click" inside "double click" is the same words: keep the longest alias.
+			if len(phrase) > len(actionPhrase) {
+				actionID, actionName, actionPhrase, actionAt = a.ID, a.Name, phrase, at
+			}
+		}
+	}
+	inAction := func(i int) bool { return actionAt >= 0 && i >= actionAt && i < actionAt+len(actionPhrase) }
+
+	// Directional scroll aliases ("scroll down", "scroll up") map to the
+	// primitive act.scroll with a direction parameter so they execute directly.
+	switch actionID {
+	case "act.scroll-up", "act.scroll-down", "act.scroll-left", "act.scroll-right":
+		dir := strings.TrimPrefix(actionID, "act.scroll-")
+		if c, ok := g.Get("act.scroll"); ok {
+			actionID, actionName = c.ID, c.Name
+		}
+		_ = dir
 	}
 
 	// Object: the longest alias whose words appear as a phrase in the
 	// request. Any named concept may match; one that cannot be acted on by
 	// itself is resolved to what provides it.
-	vocab := vocabulary(g)
-	for i, w := range tokens {
-		tokens[i] = lemmatize(w, vocab)
-	}
 	type match struct {
 		c      *Concept
 		phrase []string
@@ -457,6 +540,12 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 				continue
 			}
 			if at, ok := containsPhrase(tokens, phrase); ok {
+				// A single-word object match that sits inside the action phrase
+				// (e.g. "find" in "find config.json", "open" in "open blah") is
+				// the verb, not the object.
+				if len(phrase) == 1 && inAction(at) {
+					continue
+				}
 				matches = append(matches, match{c: c, phrase: phrase, at: at})
 			}
 		}
@@ -486,31 +575,6 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 			}
 		}
 	}
-
-	// Goal: the longest action alias phrase in the request.
-	actionID, actionName := "", ""
-	var actionPhrase []string
-	actionAt := -1
-	for _, a := range g.Concepts() {
-		if a.Kind != KindAction {
-			continue
-		}
-		for _, alias := range a.Aliases {
-			phrase := lemmatizeAll(Tokenize(alias), vocab)
-			if len(phrase) == 0 {
-				continue
-			}
-			at, ok := containsPhrase(tokens, phrase)
-			if !ok {
-				continue
-			}
-			// "click" inside "double click" is the same words: keep the longest alias.
-			if len(phrase) > len(actionPhrase) {
-				actionID, actionName, actionPhrase, actionAt = a.ID, a.Name, phrase, at
-			}
-		}
-	}
-	inAction := func(i int) bool { return actionAt >= 0 && i >= actionAt && i < actionAt+len(actionPhrase) }
 
 	// Keys are named by the request only for key goals, for a bare key
 	// ("press escape") or when "press" has no object to press.
@@ -546,6 +610,14 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	}
 
 	params := map[string]any{}
+	if actionID == "act.scroll" {
+		for _, w := range tokens {
+			if w == "up" || w == "down" || w == "left" || w == "right" {
+				params["direction"] = w
+				break
+			}
+		}
+	}
 	if key != "" {
 		params["key"] = key
 		if len(mods) > 0 {
@@ -622,23 +694,44 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 		}
 	}
 	if actionID == "act.create" {
-		// The name of the thing to make: a quoted name, or "called X",
-		// or "named X"; without one the file manager's default is kept.
-		name := ""
-		if q := QuotedText(text); q != "" {
-			name = q
-		} else {
-			for i, w := range tokens {
-				if (w == "called" || w == "named") && i+1 < len(tokens) {
-					name = strings.Join(tokens[i+1:], " ")
-				}
+		// The name of the thing to make: preserve original case and filename
+		// characters (hyphens, underscores, dots) from the raw request.
+		if name := extractCreateName(text); name != "" {
+			params["name"] = name
+		}
+		if path := extractPath(text); path != "" {
+			params["path"] = path
+		}
+		// "create a new folder" should not treat "new" as an unknown leftover.
+		if target == nil && containsAnyToken(tokens, "folder", "dir", "directory", "mkdir") {
+			if c, ok := g.Get("folder"); ok {
+				target = c
 			}
 		}
-		if name != "" {
-			params["name"] = name
-			for _, w := range append([]string{"called", "named"}, Tokenize(name)...) {
-				delete(params, w)
-			}
+	}
+	// Count for actions that can apply to N instances ("close 3 windows",
+	// "close two tabs", "minimize 2 windows").
+	if actionID == "act.close" || actionID == "act.minimize" {
+		if n := extractCount(tokens); n > 0 {
+			params["count"] = n
+		}
+	}
+	// Search / find requests ("find config.json in file system", "locate *.go in /tmp").
+	if actionID == "act.find" || actionID == "act.search" {
+		if q := extractSearchQuery(text); q != "" {
+			params["query"] = q
+		}
+		if path := extractPath(text); path != "" {
+			params["path"] = path
+		}
+	}
+	// Launching/opening a program that is not in the concept graph yet
+	// ("launch spotify", "open nonexistentapp", "start app foobar"): keep the
+	// raw program name so the thinking loop can check if it is installed.
+	if (actionID == "act.open" || actionID == "act.run") && (target == nil || target.ID == "program") {
+		if prog := extractUnknownProgram(text, actionPhrase); prog != "" {
+			params["name"] = prog
+			params["unknownProgram"] = true
 		}
 	}
 
@@ -692,7 +785,10 @@ func ResolveLocal(g *Graph, text string) *Resolution {
 	// nothing provides it, through the nearest kind that can be acted on.
 	// A named, actionable concept is kept as named even when no way for the
 	// goal is known yet ("set the wallpaper to blue" stays the wallpaper).
-	if !target.Taskable || (actionID != "" && actionID != "act.set" && !affords(g, target.ID, actionID) && providerOf(g, target, actionID) != nil) {
+	// A filesystem search ("find config.json in file system") stays on the
+	// file/folder/file-system target rather than opening the file manager.
+	isFindQuery := (actionID == "act.find" || actionID == "act.search") && params["query"] != nil
+	if !isFindQuery && (!target.Taskable || (actionID != "" && actionID != "act.set" && !affords(g, target.ID, actionID) && providerOf(g, target, actionID) != nil)) {
 		if provider := providerOf(g, target, actionID); provider != nil {
 			reason = fmt.Sprintf("%s is provided by %s", target.Name, provider.Name)
 			target = provider
@@ -920,4 +1016,163 @@ func ResolveWithLLM(ctx context.Context, llmAccess interface {
 		params["text"] = out.Text
 	}
 	return &Resolution{ConceptID: c.ID, ConceptName: c.Name, ActionID: actionID, ActionName: a.Name, Confidence: 0.6, Tokens: Tokenize(text), Reason: "chosen by llm", Params: params}
+}
+
+var (
+	reNamedPhrase  = regexp.MustCompile(`(?i)\b(?:with\s+(?:the\s+)?name|named|called|name)\s+(.+)`)
+	reTrailingPath = regexp.MustCompile(`(?i)\s+\b(?:in|inside|under|at|on)\s+(?:the\s+)?(?:file\s*system|filesystem|root|home|desktop|downloads|documents|pictures|music|videos|[~/\.][^\s]*).*$`)
+	reDirectCreate = regexp.MustCompile(`(?i)\b(?:folder|directory|dir|mkdir|file|mkfile|touch)\s+(?:(?:called|named)\s+)?([A-Za-z0-9_.\-\/]+)`)
+	reExplicitPath = regexp.MustCompile(`(?i)\b(?:in|inside|under|at|on)\s+(?:the\s+)?((?:~\/|\/|\.\.?\/)[^\s,;]+|file\s*system|filesystem|root|home(?:\s+folder|\s+dir(?:ectory)?)?|desktop|downloads|documents|pictures|music|videos)\b`)
+	reFindPrefix   = regexp.MustCompile(`(?i)^.*?\b(?:find|search\s+for|search|locate|look\s+for|where\s+is)\s+`)
+)
+
+var numberWords = map[string]int{
+	"one": 1, "two": 2, "couple": 2, "both": 2, "three": 3, "four": 4, "five": 5,
+	"six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
+func containsAnyToken(tokens []string, words ...string) bool {
+	for _, t := range tokens {
+		for _, w := range words {
+			if t == w {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// extractCount parses a cardinal count from tokens ("close 3 windows" → 3,
+// "close two windows" → 2). Returns 0 when no count is present.
+func extractCount(tokens []string) int {
+	for i, w := range tokens {
+		if n, ok := numberWords[w]; ok {
+			return n
+		}
+		if n, ok := pixelCount(w); ok && n > 0 && n <= 50 {
+			// Skip numbers that look like coordinates ("to 500 300") or pixel shifts ("by 200").
+			if i > 0 && (tokens[i-1] == "by" || tokens[i-1] == "x" || tokens[i-1] == "y") {
+				continue
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+// extractCreateName extracts the raw, case-preserving name of a folder or file
+// to create from the original request text.
+func extractCreateName(text string) string {
+	if q := QuotedText(text); q != "" {
+		return strings.TrimSpace(q)
+	}
+	if m := reNamedPhrase.FindStringSubmatch(text); m != nil {
+		raw := reTrailingPath.ReplaceAllString(m[1], "")
+		raw = strings.TrimSpace(strings.Trim(raw, `"'.,;:`))
+		if raw != "" {
+			return raw
+		}
+	}
+	if m := reDirectCreate.FindStringSubmatch(text); m != nil {
+		cand := strings.TrimSpace(strings.Trim(m[1], `"'.,;:`))
+		low := strings.ToLower(cand)
+		skip := map[string]bool{
+			"in": true, "inside": true, "on": true, "at": true, "under": true,
+			"with": true, "named": true, "called": true, "name": true, "the": true,
+			"a": true, "an": true, "new": true, "here": true, "please": true,
+			"for": true, "to": true, "of": true, "and": true, "then": true,
+		}
+		if cand != "" && !skip[low] {
+			return cand
+		}
+	}
+	return ""
+}
+
+// extractPath extracts a filesystem path or standard directory mentioned after
+// in/inside/under/at/on.
+func extractPath(text string) string {
+	m := reExplicitPath.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(strings.TrimRight(m[1], ".,;:"))
+	low := strings.ToLower(raw)
+	switch {
+	case low == "file system" || low == "filesystem" || low == "root":
+		return "/"
+	case strings.HasPrefix(low, "home"):
+		return "~"
+	case low == "desktop":
+		return "~/Desktop"
+	case low == "downloads":
+		return "~/Downloads"
+	case low == "documents":
+		return "~/Documents"
+	case low == "pictures":
+		return "~/Pictures"
+	case low == "music":
+		return "~/Music"
+	case low == "videos":
+		return "~/Videos"
+	default:
+		return raw
+	}
+}
+
+// extractSearchQuery extracts the filename or pattern to search for in a
+// find/search request, preserving case and glob/filename characters.
+func extractSearchQuery(text string) string {
+	if q := QuotedText(text); q != "" {
+		return strings.TrimSpace(q)
+	}
+	rest := reFindPrefix.ReplaceAllString(text, "")
+	if rest == text {
+		return ""
+	}
+	rest = reTrailingPath.ReplaceAllString(rest, "")
+	rest = strings.TrimSpace(rest)
+	// Strip leading filler words ("a file named", "the folder called", "something called").
+	fillers := map[string]bool{
+		"a": true, "an": true, "the": true, "for": true, "file": true, "files": true,
+		"folder": true, "folders": true, "dir": true, "directory": true, "directories": true,
+		"something": true, "anything": true, "named": true, "called": true, "with": true, "name": true, "my": true,
+	}
+	fields := strings.Fields(rest)
+	start := 0
+	for start < len(fields) && fillers[strings.ToLower(strings.Trim(fields[start], `"'.,;:`))] {
+		start++
+	}
+	if start >= len(fields) {
+		return ""
+	}
+	return strings.TrimSpace(strings.Trim(strings.Join(fields[start:], " "), `"'.,;:`))
+}
+
+// extractUnknownProgram extracts the raw name of an app/program when the user
+// asks to launch/open something not yet in the concept graph.
+func extractUnknownProgram(text string, actionPhrase []string) string {
+	if q := QuotedText(text); q != "" {
+		return strings.TrimSpace(q)
+	}
+	skip := map[string]bool{
+		"the": true, "a": true, "an": true, "please": true, "can": true, "you": true,
+		"app": true, "application": true, "program": true, "software": true, "tool": true,
+		"named": true, "called": true, "me": true, "my": true, "up": true,
+	}
+	for _, w := range actionPhrase {
+		skip[w] = true
+	}
+	for _, w := range []string{"open", "launch", "start", "run", "show", "opening", "launching", "starting", "running"} {
+		skip[w] = true
+	}
+	var out []string
+	for _, raw := range strings.Fields(text) {
+		clean := strings.Trim(raw, `"'.,;:!?`)
+		if clean == "" || skip[strings.ToLower(clean)] {
+			continue
+		}
+		out = append(out, clean)
+	}
+	return strings.Join(out, " ")
 }

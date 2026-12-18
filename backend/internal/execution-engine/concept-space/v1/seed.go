@@ -320,7 +320,7 @@ func seedMoreOfTheWorld(g *Graph) {
 		{"act.undo", "undo", "undo", "z", "ctrl", "", "take back the last change"},
 		{"act.redo", "redo", "redo", "y", "ctrl", "", "do again what was undone"},
 		{"act.save", "save", "save", "s", "ctrl", "", "write the file as it is"},
-		{"act.find", "find", "find,search", "f", "ctrl", "", "look for text inside"},
+		{"act.find", "find", "find,search,locate,look for,where is", "f", "ctrl", "", "look for text or files"},
 		{"act.select-all", "select all", "select all", "a", "ctrl", "", "select everything"},
 		{"act.new-tab", "new tab", "new tab", "t", "ctrl", "desktop.window", "open a new tab"},
 		{"act.close-tab", "close tab", "close tab", "w", "ctrl", "desktop.window", "close the current tab"},
@@ -1027,7 +1027,7 @@ func seedDesktopWorld(g *Graph) {
 	}
 	// What programs show: naming a thing names the program that shows it.
 	add("file", "file", "a named piece of information stored on a computer", KindSoftware, aliases("file", "document"), taskable())
-	add("folder", "folder", "a container for files and other folders", KindSoftware, aliases("folder", "directory", "home"), taskable())
+	add("folder", "folder", "a container for files and other folders", KindSoftware, aliases("folder", "directory", "dir", "subfolder", "home"), taskable())
 	add("web-page", "web page", "a page of a website shown by a browser", KindSoftware, aliases("web page", "website", "web site", "site", "page", "url", "internet"), taskable())
 	add("command", "command", "a line of text that tells the operating system to run a program", KindSoftware, aliases("command"), taskable())
 	e("file", "information", RelIsA, 0.9, nil)
