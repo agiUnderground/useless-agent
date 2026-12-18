@@ -363,35 +363,67 @@ func spatialConf(relation string, a, ref Rect) float64 {
 		return 0.02
 	}
 	cx, cy := a.Center()
+	rcx, rcy := ref.Center()
+	diag := math.Hypot(float64(ref.W()), float64(ref.H()))
+	scale := max(150.0, diag)
 	switch relation {
+	// ---- Containment, overlap & proximity ----
 	case "rel.inside":
 		return clamp01(ref.ContainmentOf(a) * 1.05)
-	case "rel.top":
+	case "rel.contains":
+		return clamp01(a.ContainmentOf(ref) * 1.05)
+	case "rel.outside":
+		return clamp01(1 - ref.ContainmentOf(a))
+	case "rel.overlaps":
+		if a.Overlaps(ref) {
+			return clamp01(0.5 + 0.5*a.IoU(ref))
+		}
+		return 0.02
+	case "rel.adjacent", "rel.touching":
+		return clamp01(1 - rectDistance(a, ref)/24)
+	case "rel.near":
+		return clamp01(1 - rectDistance(a, ref)/150)
+	case "rel.far":
+		return clamp01(rectDistance(a, ref) / max(300.0, diag))
+
+	// ---- Internal regions of ref ----
+	case "rel.top", "rel.top-edge":
 		t := float64(cy-ref.Y0) / float64(ref.H())
 		return clamp01(1 - t/0.35)
-	case "rel.bottom":
+	case "rel.bottom", "rel.bottom-edge":
 		t := float64(cy-ref.Y0) / float64(ref.H())
 		return clamp01(1 - (1-t)/0.35)
-	case "rel.left":
+	case "rel.left", "rel.left-edge":
 		u := float64(cx-ref.X0) / float64(ref.W())
 		return clamp01(1 - u/0.35)
-	case "rel.right":
+	case "rel.right", "rel.right-edge":
 		u := float64(cx-ref.X0) / float64(ref.W())
 		return clamp01(1 - (1-u)/0.35)
+	case "rel.center", "rel.middle":
+		dx := math.Abs(float64(cx-rcx)) / float64(max(1, ref.W()/2))
+		dy := math.Abs(float64(cy-rcy)) / float64(max(1, ref.H()/2))
+		return clamp01(1 - (dx+dy)/2)
+	case "rel.top-left":
+		return min(spatialConf("rel.top", a, ref), spatialConf("rel.left", a, ref))
+	case "rel.top-right":
+		return min(spatialConf("rel.top", a, ref), spatialConf("rel.right", a, ref))
+	case "rel.bottom-left":
+		return min(spatialConf("rel.bottom", a, ref), spatialConf("rel.left", a, ref))
+	case "rel.bottom-right":
+		return min(spatialConf("rel.bottom", a, ref), spatialConf("rel.right", a, ref))
 	case "rel.left-end":
 		return clamp01(1 - float64(cx-ref.X0)/(0.15*float64(ref.W())))
 	case "rel.right-end":
 		return clamp01(1 - float64(ref.X1-cx)/(0.15*float64(ref.W())))
-	case "rel.above":
+
+	// ---- External relative directions (all 8 compass axes) ----
+	case "rel.above", "rel.above-of":
 		if cy >= ref.Y0 || a.X1 <= ref.X0 || a.X0 >= ref.X1 {
 			return 0.02
 		}
 		gap := max(0, ref.Y0-a.Y1)
 		return clamp01(1 - float64(gap)/200)
-	case "rel.below":
-		// Lower than the reference and overlapping it horizontally (a menu
-		// opened from a button). A diff region may include the button itself,
-		// so the center decides.
+	case "rel.below", "rel.below-of", "rel.under":
 		if cy <= ref.Y1 || a.X1 <= ref.X0 || a.X0 >= ref.X1 {
 			return 0.02
 		}
@@ -402,23 +434,79 @@ func spatialConf(relation string, a, ref Rect) float64 {
 			return 0.02
 		}
 		gap := max(0, ref.X0-a.X1)
-		return clamp01(1 - float64(gap)/300)
+		return clamp01(1 - float64(gap)/scale)
 	case "rel.right-of":
 		if cx <= ref.X1 || a.Y1 <= ref.Y0 || a.Y0 >= ref.Y1 {
 			return 0.02
 		}
 		gap := max(0, a.X0-ref.X1)
-		return clamp01(1 - float64(gap)/300)
-	case "rel.next-to":
-		if a.Y1 <= ref.Y0 || a.Y0 >= ref.Y1 {
+		return clamp01(1 - float64(gap)/scale)
+	case "rel.top-left-of":
+		if cx >= rcx || cy >= rcy {
 			return 0.02
 		}
-		gap := max(0, max(ref.X0-a.X1, a.X0-ref.X1))
-		return clamp01(1 - float64(gap)/200)
-	case "rel.outside":
-		return clamp01(1 - ref.ContainmentOf(a))
-	case "rel.near":
-		return clamp01(1 - rectDistance(a, ref)/150)
+		return clamp01(1 - rectDistance(a, ref)/scale)
+	case "rel.top-right-of":
+		if cx <= rcx || cy >= rcy {
+			return 0.02
+		}
+		return clamp01(1 - rectDistance(a, ref)/scale)
+	case "rel.bottom-left-of":
+		if cx >= rcx || cy <= rcy {
+			return 0.02
+		}
+		return clamp01(1 - rectDistance(a, ref)/scale)
+	case "rel.bottom-right-of":
+		if cx <= rcx || cy <= rcy {
+			return 0.02
+		}
+		return clamp01(1 - rectDistance(a, ref)/scale)
+	case "rel.next-to", "rel.beside":
+		horiz := a.Y1 > ref.Y0 && a.Y0 < ref.Y1
+		vert := a.X1 > ref.X0 && a.X0 < ref.X1
+		if !horiz && !vert {
+			return 0.02
+		}
+		return clamp01(1 - rectDistance(a, ref)/200)
+	case "rel.aligned-x", "rel.same-column":
+		return clamp01(1 - math.Abs(float64(cx-rcx))/float64(max(40, max(a.W(), ref.W()))))
+	case "rel.aligned-y", "rel.same-row":
+		return clamp01(1 - math.Abs(float64(cy-rcy))/float64(max(24, max(a.H(), ref.H()))))
+
+	// ---- Relative size & scale dimensions ----
+	case "rel.larger-than":
+		if a.Area() <= ref.Area() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*min(1.0, float64(a.Area()-ref.Area())/float64(ref.Area())))
+	case "rel.smaller-than":
+		if a.Area() >= ref.Area() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*float64(ref.Area()-a.Area())/float64(ref.Area()))
+	case "rel.wider-than":
+		if a.W() <= ref.W() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*min(1.0, float64(a.W()-ref.W())/float64(ref.W())))
+	case "rel.narrower-than":
+		if a.W() >= ref.W() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*float64(ref.W()-a.W())/float64(ref.W()))
+	case "rel.taller-than":
+		if a.H() <= ref.H() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*min(1.0, float64(a.H()-ref.H())/float64(ref.H())))
+	case "rel.shorter-than":
+		if a.H() >= ref.H() {
+			return 0.05
+		}
+		return clamp01(0.5 + 0.5*float64(ref.H()-a.H())/float64(ref.H()))
+	case "rel.same-size":
+		hi, lo := float64(max(a.Area(), ref.Area())), float64(min(a.Area(), ref.Area()))
+		return clamp01(lo / max(1, hi))
 	}
 	return 0.5
 }
