@@ -51,6 +51,10 @@
 * Models can be starred as favorites in the model picker (☆ next to each model); starred models are always listed at the top of the dropdown and the stars are saved per user on the backend.
 
 #### Bugfixes
+* Fixed newly created windows being missed during verification even on solid backgrounds:
+  * `looksLikeMenu` no longer rejects large application windows (`≥480×360`) that contain regular text lines (like file managers or terminals) as submenus.
+  * `coverProber` no longer leaves fallback `desktop` color at zero (`rgb{0,0,0}`) when `AnyBackgroundKnown()` is partially populated; always falls back to `desktopColor()` for unlearned cells.
+  * Added `pixel.delta-window` to whole-screen verification reruns (`verify` pass 2).
 * Fixed four core Concept space recognition & planning bugs:
   * **Wallpaper window detection**: `pixel.cover` now checks the per-cell remembered wallpaper (`AnyBackgroundKnown`) *before* `cornerDesktopColor`, so wallpaper desktops detect windows cleanly instead of collapsing to a single corner color.
   * **Open applications menu detection**: made `desktop.menu-entry` optional on `desktop.applications-menu` so open launcher menus are no longer hard-rejected during verification frames where text reading is skipped.

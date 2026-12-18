@@ -1968,7 +1968,7 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 					break
 				}
 				obs.Hint = Rect{}
-				for _, pid := range []string{"pixel.menu", "pixel.popup", "pixel.frame", "pixel.cover", "pixel.regions"} {
+				for _, pid := range []string{"pixel.menu", "pixel.popup", "pixel.frame", "pixel.cover", "pixel.delta-window", "pixel.regions"} {
 					obs.Rerun(pid)
 				}
 				ev = r.s.NewEvaluator(obs)
@@ -2171,6 +2171,11 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 // that opened where the entry was): a menu has no header of its own and is
 // recognized as one by the menu probers.
 func (r *Runner) looksLikeMenu(ev *Evaluator, rect Rect) bool {
+	// A large application window (e.g. file manager, terminal, browser) is not
+	// a context menu or submenu, even if its body contains regular text lines.
+	if rect.W() >= 480 && rect.H() >= 360 {
+		return false
+	}
 	for _, m := range ev.Evaluate(context.Background(), CMenu, 12) {
 		if !m.Identified {
 			continue

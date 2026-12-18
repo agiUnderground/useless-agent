@@ -2323,7 +2323,9 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		}
 	}
 	desktop := bg
-	if scope.Space != nil {
+	if !known || desktop == (rgb{}) {
+		desktop = desktopColor(px, scope)
+	} else if scope.Space != nil {
 		if d, ok := scope.Space.DesktopColor(); ok {
 			desktop = d
 		}
