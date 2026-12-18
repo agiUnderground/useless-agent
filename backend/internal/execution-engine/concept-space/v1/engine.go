@@ -1450,6 +1450,20 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		}
 		cx, cy = sub.Rect.Center()
 	}
+	// If the acted instance (or its sub-target, e.g. fm.working-area) probed a
+	// specific empty clickRect, aim there instead of the bounding-box center.
+	acted := inst
+	if sub != nil {
+		acted = sub
+	}
+	if acted != nil && acted.Anchor != nil && acted.Anchor.Details != nil {
+		if v, ok := acted.Anchor.Details["clickRect"].(map[string]int); ok {
+			cr := Rect{X0: v["x0"], Y0: v["y0"], X1: v["x1"], Y1: v["y1"]}
+			if !cr.Empty() {
+				cx, cy = cr.Center()
+			}
+		}
+	}
 	if plan.Params["where"] == "outside" {
 		cx, cy = outsidePoint(inst.Rect, obsRectSize(r))
 	}

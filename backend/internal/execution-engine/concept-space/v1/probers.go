@@ -1600,10 +1600,23 @@ func (p headerButtonsProber) Probe(ctx context.Context, obs *Observation, px *Pi
 	if hr.W() < 60 || hr.H() < 12 {
 		return nil, nil
 	}
-	// Button faces differ only a little from the header color.
+	// Button faces differ only a little from the header color; if the default
+	// tolerance misses faint/dark-theme icons, retry once with a tighter threshold.
 	sp := px.stripProfileTol(hr, 24)
+	segs := px.segments(sp, 2)
+	rightSegs := 0
+	for _, seg := range segs {
+		w := seg.X1 - seg.X0 + 1
+		if w >= 6 && w <= 90 && seg.YMax-seg.YMin+1 >= 5 && seg.X0 >= hr.X0+hr.W()*55/100 {
+			rightSegs++
+		}
+	}
+	if rightSegs == 0 {
+		sp = px.stripProfileTol(hr, 14)
+		segs = px.segments(sp, 2)
+	}
 	var out []*Evidence
-	for _, seg := range px.segments(sp, 2) {
+	for _, seg := range segs {
 		w := seg.X1 - seg.X0 + 1
 		if w < 6 || w > 90 || seg.YMax-seg.YMin+1 < 5 {
 			continue
@@ -2105,6 +2118,7 @@ func (p envProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope
 	}
 	if best != "" && scope.Space != nil {
 		scope.Space.graph.SetDE(best) // the context of every edge tagged with "de"
+		scope.Space.Memory().SetFact("env.de", best, best, 0.95, "probe", 0)
 	}
 	if best == "" || scope.ConceptID != best {
 		return nil, nil
@@ -2481,20 +2495,68 @@ func (workingAreaProber) Desc() string {
 }
 func (workingAreaProber) Needs() []string { return []string{"desktop.file-manager"} }
 
-func (p workingAreaProber) Probe(ctx context.Context, obs *Observation, _ *Pixels, scope Scope) ([]*Evidence, error) {
+func (p workingAreaProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	var windows []*Evidence
+	windows = append(windows, obs.Evidence("desktop.file-manager")...)
+	// If the file manager window has not been prototype-matched yet (e.g. just
+	// opened in a prior clause), fall back to the largest window on screen when
+	// working memory knows a file manager was opened.
+	if len(windows) == 0 && scope.Space != nil {
+		if f, ok := scope.Space.Memory().GetFact("last.opened"); ok && f.ConceptID == "desktop.file-manager" {
+			_ = scope.Space.ensureEvidence(ctx, obs, CWindow, 0)
+			var largest *Evidence
+			for _, w := range obs.Evidence(CWindow) {
+				if largest == nil || w.Rect.Area() > largest.Rect.Area() {
+					largest = w
+				}
+			}
+			if largest != nil {
+				windows = append(windows, largest)
+			}
+		}
+	}
 	var out []*Evidence
-	for _, w := range obs.Evidence("desktop.file-manager") {
+	for _, w := range windows {
 		r := w.Rect.Clamp(obs.W, obs.H)
 		if r.W() < 240 || r.H() < 160 {
 			continue
 		}
-		area := Rect{X0: r.X0 + 8, Y0: r.Y0 + 100, X1: r.X1 - 8, Y1: r.Y1 - 34}.Clamp(obs.W, obs.H)
+		// Skip typical left places sidebar (~22% width), top header+toolbar (~90px),
+		// and bottom status bar (~30px).
+		leftInset := max(8, min(220, r.W()*22/100))
+		area := Rect{X0: r.X0 + leftInset, Y0: r.Y0 + 90, X1: r.X1 - 8, Y1: r.Y1 - 30}.Clamp(obs.W, obs.H)
 		if area.W() < 120 || area.H() < 80 {
+			area = Rect{X0: r.X0 + 8, Y0: r.Y0 + 90, X1: r.X1 - 8, Y1: r.Y1 - 30}.Clamp(obs.W, obs.H)
+		}
+		if area.W() < 100 || area.H() < 60 {
 			continue
 		}
-		mx, my := area.X0+area.W()/2, area.Y0+area.H()/2
-		empty := Rect{X0: mx, Y0: my, X1: area.X1, Y1: area.Y1} // files sit top-left: the lower right is free
-		out = append(out, &Evidence{ConceptID: "fm.working-area", ProberID: p.ID(), Conf: 0.75, Rect: area, At: time.Now(),
+		// Probe a sparse 6x4 grid to find the most uniform (empty) quadrant in
+		// the working area so right-clicking never lands on a file icon/caption.
+		empty := Rect{X0: area.X0 + area.W()/2, Y0: area.Y0 + area.H()/2, X1: area.X1, Y1: area.Y1}
+		if px != nil {
+			bg := px.At(area.X1-12, area.Y1-12)
+			bestUniform := -1
+			cols, rows := 4, 3
+			cw, ch := area.W()/cols, area.H()/rows
+			for gy := rows - 1; gy >= 0; gy-- {
+				for gx := cols - 1; gx >= 0; gx-- {
+					cell := Rect{X0: area.X0 + gx*cw, Y0: area.Y0 + gy*ch, X1: area.X0 + (gx+1)*cw, Y1: area.Y0 + (gy+1)*ch}
+					cx, cy := cell.Center()
+					same := 0
+					for _, pt := range [][2]int{{cx, cy}, {cell.X0 + cw/4, cy}, {cell.X1 - cw/4, cy}, {cx, cell.Y0 + ch/4}, {cx, cell.Y1 - ch/4}} {
+						if similar(px.At(pt[0], pt[1]), bg, 18) {
+							same++
+						}
+					}
+					if same > bestUniform {
+						bestUniform = same
+						empty = cell
+					}
+				}
+			}
+		}
+		out = append(out, &Evidence{ConceptID: "fm.working-area", ProberID: p.ID(), Conf: 0.78, Rect: area, At: time.Now(),
 			Details: map[string]any{"shape": "rectangle", "shapeConf": 0.8, "of": w.ID, "clickRect": rectDetails(empty)}})
 	}
 	return out, nil
