@@ -39,6 +39,7 @@ func registerProbers(s *Space) {
 	r.Register(&workingAreaProber{})
 	r.Register(&launcherProber{})
 	r.Register(&panelClockProber{})
+	r.Register(&synthProber{})
 }
 
 // lettersProber reads the text of every label from its pixels (geometric

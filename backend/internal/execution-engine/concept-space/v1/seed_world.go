@@ -820,7 +820,7 @@ func seedTheWorld(g *Graph) {
 	// Panel clock is a panel item that shows the current time and opens a calendar/time popup on click.
 	add("de.panel-clock", "clock", "the time shown on a panel", KindDesktop, "desktop.panel-item", "clock", "panel clock", "time applet", "time", "current time", "the time", "digital clock", "clock widget")
 	if c, ok := g.Get("de.panel-clock"); ok {
-		c.Probers = append(c.Probers, "pixel.panel-clock")
+		c.Probers = append(c.Probers, "pixel.synth", "pixel.panel-clock")
 		c.Prior = 0.65
 		c.FalsePositive = 0.08
 		c.Taskable = true

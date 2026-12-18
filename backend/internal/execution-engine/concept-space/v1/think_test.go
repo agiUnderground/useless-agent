@@ -422,3 +422,43 @@ func TestCloseStackedWindowsAndBackgroundCmd(t *testing.T) {
 		t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
 	}
 }
+
+func TestRealTimeSynthProberClock(t *testing.T) {
+	s := newTestSpace(t)
+	sc := newSynthScreen(1920, 1080).withPanel()
+	// Draw a crisp "12:34" glyph pattern on the right side of the top panel (y=6..20).
+	fg := textDark
+	// Two digits before colon
+	fill(sc.img, Rect{1830, 8, 1836, 20}, fg)
+	fill(sc.img, Rect{1840, 8, 1848, 20}, fg)
+	// Two vertical colon dots (upper + lower, gap in center y=13..15)
+	fill(sc.img, Rect{1853, 9, 1855, 12}, fg)
+	fill(sc.img, Rect{1853, 16, 1855, 19}, fg)
+	// Two digits after colon
+	fill(sc.img, Rect{1860, 8, 1868, 20}, fg)
+	fill(sc.img, Rect{1872, 8, 1880, 20}, fg)
+
+	obs := s.NewObservation(sc.img, "", image.Pt(960, 540), true, 0)
+	_ = s.ensureEvidence(context.Background(), obs, "de.panel-clock", 0)
+	var synthEv *Evidence
+	for _, ev := range obs.Evidence("de.panel-clock") {
+		if ev.ProberID == "pixel.synth" {
+			synthEv = ev
+			break
+		}
+	}
+	if synthEv == nil {
+		h := synthesizeHypothesis(s.Graph(), "de.panel-clock", "")
+		px := &Pixels{obs: obs, prober: "debug"}
+		ev2, err2 := synthProber{}.Probe(context.Background(), obs, px, Scope{Space: s, ConceptID: "de.panel-clock"})
+		t.Fatalf("pixel.synth missed; h=%+v direct=(%d, %v) runs=%+v", h, len(ev2), err2, obs.Runs())
+	}
+	steps, _ := synthEv.Details["steps"].([]string)
+	joined := strings.Join(steps, ",")
+	if !strings.Contains(joined, "colon-2dots") || !strings.Contains(joined, "digits-after-colon") {
+		t.Fatalf("expected active time-pattern proof (colon-2dots + digits-after-colon), got steps=%v conf=%.2f rect=%+v", steps, synthEv.Conf, synthEv.Rect)
+	}
+	if synthEv.Conf < 0.85 {
+		t.Fatalf("expected high confidence after colon+digits proof, got %.2f", synthEv.Conf)
+	}
+}

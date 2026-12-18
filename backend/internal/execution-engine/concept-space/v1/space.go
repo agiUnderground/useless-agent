@@ -394,6 +394,9 @@ func (s *Space) ensureEvidence(ctx context.Context, obs *Observation, conceptID 
 			needs := p.Needs()
 			if len(needs) == 0 {
 				key := p.ID() + "|screen"
+				if p.ID() == "pixel.synth" {
+					key = p.ID() + "|" + c.ID + "|screen"
+				}
 				if !obs.Ran(key) {
 					obs.MarkRan(key, ProberRun{ProberID: p.ID(), ConceptID: c.ID, Scope: "screen", At: time.Now()})
 					if err := s.runProber(ctx, p, obs, Scope{ConceptID: c.ID}); err != nil {
