@@ -409,9 +409,9 @@ func NewRunner(deps RunnerDeps) *Runner {
 	if deps.MaxAttempts <= 0 {
 		deps.MaxAttempts = 6
 	}
-	if deps.MaxTime <= 0 {
-		deps.MaxTime = time.Minute // how long the engine keeps trying, at most
-	}
+	// No artificial wall-clock deadline by default: tasks only stop when
+	// completed, canceled by ctx, or when the engine itself decides it cannot
+	// complete the goal (deps.MaxTime > 0 still honored when explicitly set).
 	if deps.RecognizeAttempts <= 0 {
 		deps.RecognizeAttempts = 3
 	}
@@ -483,6 +483,19 @@ func (r *Runner) Run(ctx context.Context) error {
 	if level, why := r.criticality(res); criticalRank(level) >= 3 && !confirmed(r.deps.Request) {
 		r.event("judge", res.ConceptID, "", fmt.Sprintf("refused without confirmation: %s", why))
 		return r.fail(ctx, fmt.Sprintf("%s — %s. Nothing was done; ask again with an explicit confirmation to do it anyway", why, res.ActionName))
+	}
+	// Explicit unlock / log in request ("unlock", "unlock the lock screen").
+	if res.ConceptID == "de.lock-screen" || res.ActionID == "act.unlock" {
+		if obs := r.observe(ctx, true); obs == nil && ctx.Err() != nil {
+			return r.cancel(ctx)
+		}
+		if !r.onScreen("de.lock-screen") {
+			return r.finish(executionengine.StatusCompleted, "screen is already unlocked")
+		}
+		if r.unlockScreen(ctx) {
+			return r.finish(executionengine.StatusCompleted, "unlocked the lock screen")
+		}
+		return r.fail(ctx, "lock screen is still active after unlock attempts")
 	}
 	// Unknown/unlisted program launch ("launch spotify", "open nonexistentapp"):
 	// probe PATH and .desktop entries locally before wasting time on screen retries.
@@ -583,9 +596,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	// order, and when none worked the screen is put back in order and they
 	// are tried again (a second look reads what the first missed), for up
 	// to the task's time budget.
-	deadline := time.Now().Add(r.deps.MaxTime)
+	var deadline time.Time
+	if r.deps.MaxTime > 0 {
+		deadline = time.Now().Add(r.deps.MaxTime)
+	}
+	timedOut := func() bool { return !deadline.IsZero() && time.Now().After(deadline) }
 	var notes []string
-	for round := 0; round < 4 && time.Now().Before(deadline); round++ {
+	for round := 0; round < 4 && !timedOut(); round++ {
 		if round > 0 {
 			if ctx.Err() != nil {
 				return r.cancel(ctx)
@@ -606,7 +623,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return r.cancel(ctx)
 			}
-			if time.Now().After(deadline) {
+			if timedOut() {
 				break
 			}
 			// A menu an earlier way opened is closed before a way that does
@@ -624,7 +641,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				tries = max(2, len(cmds)) // …or one try per known command
 			}
 			for n := 0; n < tries; n++ {
-				if time.Now().After(deadline) {
+				if timedOut() {
 					break
 				}
 				var inst, rep *Instance
@@ -776,7 +793,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if len(notes) == 0 {
 		notes = append(notes, "no usable way")
 	}
-	if time.Now().After(deadline) {
+	if timedOut() {
 		notes = append(notes, fmt.Sprintf("gave up after %s of trying", r.deps.MaxTime.Round(time.Second)))
 	}
 	return r.fail(ctx, fmt.Sprintf("%s did not succeed: %s", goal, strings.Join(uniqStrings(notes), "; ")))
@@ -1576,7 +1593,9 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		if text == "" {
 			actErr = fmt.Errorf("nothing to type was said")
 		} else if key, _ := params["key"].(string); key != "" {
-			// A way that opens a field with a key (Ctrl+Shift+N), then types.
+			// A way that opens a field with a key (Ctrl+Shift+N), then types:
+			// ensure the target window has keyboard focus before sending the key!
+			r.ensureFocused(ctx, inst)
 			if k, m, ok := normalizeKey(key); ok {
 				actErr = r.deps.Actuator.TapKey(ctx, k, m)
 			} else {
@@ -1615,6 +1634,12 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		if key == "" {
 			actErr = fmt.Errorf("no key was named")
 		} else {
+			// Keys go to whichever window has focus: focus the target window
+			// first when acting on a specific window/program (skip Escape on
+			// menus/dialogs or bare display key taps).
+			if key != "esc" {
+				r.ensureFocused(ctx, inst)
+			}
 			actErr = r.deps.Actuator.TapKey(ctx, key, mods)
 		}
 		payload = map[string]interface{}{"action": "keyTap", "actionSequenceId": 3, "keyTapString": strings.Join(append(mods, key), "+")}
@@ -1623,6 +1648,9 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		sleepCtx(ctx, 300*time.Millisecond)
 	default:
 		actErr = r.deps.Actuator.Click(ctx, cx, cy)
+		if actErr == nil && inst != nil && !inst.Rect.Empty() {
+			r.s.Memory().SetFact("focused.rect", inst.ConceptID, inst.Rect, 0.9, "action", 30*time.Second)
+		}
 		payload = map[string]interface{}{"action": "mouseClickLeft", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}}
 	}
 	r.reportAction(3, payload)
@@ -2216,47 +2244,118 @@ func (r *Runner) resetScreen(ctx context.Context) {
 	r.event("explore", "", "", "screen reset: menus dismissed, cursor moved aside")
 }
 
+// ensureFocused gives keyboard focus to inst before sending a key or typing,
+// unless ConceptMemory already knows this window/rect was just focused.
+func (r *Runner) ensureFocused(ctx context.Context, inst *Instance) {
+	if inst == nil || r.deps.Actuator == nil || inst.Rect.Empty() {
+		return
+	}
+	// Bare display, desktop, menus, dialogs, or synthetic concept instances
+	// don't need a focus click (clicking a menu would dismiss or activate it).
+	switch inst.ConceptID {
+	case "display", "desktop", CMenu, "desktop.applications-menu", "desktop.context-menu", "desktop.dialog", "de.lock-screen":
+		return
+	}
+	if inst.ID == "concept" || inst.ID == "display" {
+		return
+	}
+	if f, ok := r.s.Memory().GetFact("focused.rect"); ok {
+		if prev, ok := f.Value.(Rect); ok && prev.IoU(inst.Rect) >= 0.7 {
+			return
+		}
+	}
+	// Click a safe focus point: top-left/third of the window's header (away
+	// from right-side close/max/min buttons), or center for small controls.
+	fx, fy := inst.Rect.Center()
+	if inst.Rect.W() >= 140 && inst.Rect.H() >= 80 {
+		fx = inst.Rect.X0 + max(24, inst.Rect.W()/3)
+		fy = inst.Rect.Y0 + min(16, max(6, inst.Rect.H()/12))
+	}
+	if err := r.deps.Actuator.Click(ctx, fx, fy); err == nil {
+		r.s.Memory().SetFact("focused.rect", inst.ConceptID, inst.Rect, 0.95, "action", 30*time.Second)
+		r.event("act", inst.ConceptID, "focus", fmt.Sprintf("focused %s at (%d,%d)", inst.ConceptName, fx, fy))
+		sleepCtx(ctx, 100*time.Millisecond)
+	}
+}
+
 // desktopPassword is the password of the desktop's account, when it has one
 // (DESKTOP_PASSWORD): what a lock screen takes.
 func desktopPassword() string { return strings.TrimSpace(os.Getenv("DESKTOP_PASSWORD")) }
 
-// unlockIfLocked gets past a lock screen before anything else is tried: it
-// covers the desktop, so nothing can be found or reached under it. The lock
-// screen is clicked (the password field takes focus), the password is typed
-// when the desktop has one, confirmed; a second look tells whether it opened.
+// unlockIfLocked gets past a lock screen before anything else is tried.
 func (r *Runner) unlockIfLocked(ctx context.Context) {
 	if !r.onScreen("de.lock-screen") {
 		return
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		if ctx.Err() != nil {
-			return
-		}
-		screen := obsRectSize(r)
-		x, y := screen.X0+screen.W()/2, screen.Y0+screen.H()*2/3 // where greeters put the field
-		for _, f := range r.s.LatestFrame().Evidence("desktop.text-field") {
-			x, y = f.Rect.X0+f.Rect.W()/2, f.Rect.Y0+f.Rect.H()/2
+	_ = r.unlockScreen(ctx)
+}
+
+// unlockScreen wakes the lock screen, focuses the password input (trying both
+// center and lower-center greeter positions), types DESKTOP_PASSWORD if set +
+// Enter, and falls back to standard Linux session-unlock commands when needed.
+// Returns true only when the lock screen is confirmed gone.
+func (r *Runner) unlockScreen(ctx context.Context) bool {
+	screen := obsRectSize(r)
+	spots := [][2]int{
+		{screen.X0 + screen.W()/2, screen.Y0 + screen.H()/2},
+		{screen.X0 + screen.W()/2, screen.Y0 + screen.H()*2/3},
+	}
+	if f := r.s.LatestFrame(); f != nil {
+		for _, tf := range f.Evidence("desktop.text-field") {
+			spots = append([][2]int{{tf.Rect.X0 + tf.Rect.W()/2, tf.Rect.Y0 + tf.Rect.H()/2}}, spots...)
 			break
 		}
-		r.event("explore", "de.lock-screen", "", fmt.Sprintf("the screen is locked: opening it (attempt %d)", attempt+1))
+	}
+	for attempt, pt := range spots {
+		if ctx.Err() != nil {
+			return false
+		}
+		r.event("explore", "de.lock-screen", "", fmt.Sprintf("unlocking lock screen (attempt %d at %d,%d)", attempt+1, pt[0], pt[1]))
 		if r.deps.Actuator != nil {
-			_ = r.deps.Actuator.Click(ctx, x, y)
-			sleepCtx(ctx, 600*time.Millisecond)
+			_ = r.deps.Actuator.Click(ctx, pt[0], pt[1])
+			sleepCtx(ctx, 400*time.Millisecond)
 			if pw := desktopPassword(); pw != "" {
 				_ = r.deps.Actuator.TypeText(ctx, pw)
 			}
 			_ = r.deps.Actuator.TapKey(ctx, "enter", nil)
 		}
-		sleepCtx(ctx, 1500*time.Millisecond)
+		sleepCtx(ctx, 900*time.Millisecond)
 		r.observe(ctx, true)
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		if !r.onScreen("de.lock-screen") {
-			r.event("explore", "de.lock-screen", "", "the lock screen is gone")
-			return
+			r.event("met", "de.lock-screen", "", "the lock screen is gone")
+			return true
 		}
 	}
+	// Fallback: try standard Linux screen-locker unlock commands (only those installed).
+	if r.deps.Actuator != nil {
+		unlockCmds := []string{
+			"loginctl unlock-sessions",
+			"xfce4-screensaver-command -d",
+			"xscreensaver-command -deactivate",
+			"qdbus6 org.freedesktop.ScreenSaver /ScreenSaver SetActive false",
+			"qdbus org.freedesktop.ScreenSaver /ScreenSaver SetActive false",
+		}
+		for _, cmd := range unlockCmds {
+			if ctx.Err() != nil {
+				return false
+			}
+			bin := commandBinary(cmd)
+			if bin == "" || !toolAvailable(bin) {
+				continue
+			}
+			_ = r.deps.Actuator.Run(ctx, cmd)
+			sleepCtx(ctx, 600*time.Millisecond)
+			r.observe(ctx, true)
+			if !r.onScreen("de.lock-screen") {
+				r.event("met", "de.lock-screen", "", "unlocked via "+bin)
+				return true
+			}
+		}
+	}
+	return !r.onScreen("de.lock-screen")
 }
 
 // meetAlternatives: expectations of one concept in alternative relations (a

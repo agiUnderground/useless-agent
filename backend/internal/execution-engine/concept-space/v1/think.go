@@ -202,7 +202,11 @@ func inScreenRegion(r Rect, where string, screen Rect) bool {
 }
 
 func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, minimize bool, others bool) error {
-	deadline := time.Now().Add(r.deps.MaxTime)
+	var deadline time.Time
+	if r.deps.MaxTime > 0 {
+		deadline = time.Now().Add(r.deps.MaxTime)
+	}
+	timedOut := func() bool { return !deadline.IsZero() && time.Now().After(deadline) }
 	screen := obsRectSize(r)
 	where, _ := res.Params["where"].(string)
 	var report []string
@@ -211,7 +215,7 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 	if count > 0 {
 		maxRounds = max(6, count*2+2)
 	}
-	for round := 0; round < maxRounds && time.Now().Before(deadline); round++ {
+	for round := 0; round < maxRounds && !timedOut(); round++ {
 		if count > 0 && closed >= count {
 			break
 		}
@@ -272,7 +276,7 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 			if ctx.Err() != nil {
 				return r.cancel(ctx)
 			}
-			if time.Now().After(deadline) || (count > 0 && closed >= count) {
+			if timedOut() || (count > 0 && closed >= count) {
 				break
 			}
 			goal := "act.close"

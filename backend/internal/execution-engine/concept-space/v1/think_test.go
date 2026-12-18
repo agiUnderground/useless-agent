@@ -530,3 +530,86 @@ func TestDragToSideAndRegionClose(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowHeaderDeltaAndLockScreen(t *testing.T) {
+	// 1. Large flat-theme window (>55% of screen, zero header contrast) is detected
+	//    via corner background consensus AND gets a top-band header.
+	t.Run("large_flat_window_and_header", func(t *testing.T) {
+		s := newTestSpace(t)
+		sc := newSynthScreen(1920, 1080).withPanel()
+		// Giant flat dark window covering >60% of the screen, no contrasting header color.
+		big := Rect{180, 70, 1740, 1010}
+		fill(sc.img, big, color.RGBA{42, 46, 54, 255})
+		obs := s.NewObservation(sc.img, "", image.Pt(960, 540), true, 0)
+		_ = s.ensureEvidence(context.Background(), obs, CWindow, 0)
+		wins := s.NewEvaluator(obs).Evaluate(context.Background(), CWindow, 8)
+		var found *Instance
+		for _, w := range wins {
+			if w.Identified && w.Rect.IoU(big) > 0.7 {
+				found = w
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("large flat window not detected: %+v", wins)
+		}
+		// Header must be detected at the top of the window even with zero color contrast.
+		_ = s.ensureEvidence(context.Background(), obs, "desktop.window-header", 0)
+		hdr := s.findInside(context.Background(), obs, "desktop.window-header", found.Rect.Pad(4))
+		if hdr == nil || hdr.Rect.Y0 > big.Y0+10 || hdr.Rect.H() < 14 {
+			all := s.NewEvaluator(obs).Evaluate(context.Background(), "desktop.window-header", 8)
+			t.Fatalf("expected top-band header for flat window, got %+v (ev=%d, inst0=%+v)", hdr, len(obs.Evidence("desktop.window-header")), all[0])
+		}
+	})
+
+	// 2. Delta-window prober detects a newly appeared rectangular cluster on a
+	//    noisy/striped wallpaper with zero prior desktop memory.
+	t.Run("delta_window_on_wallpaper", func(t *testing.T) {
+		s := newTestSpace(t)
+		makeWallpaper := func() *image.RGBA {
+			img := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+			for y := 0; y < 1080; y++ {
+				for x := 0; x < 1920; x++ {
+					img.SetRGBA(x, y, color.RGBA{uint8((x / 8) % 256), uint8((y / 6) % 256), 120, 255})
+				}
+			}
+			return img
+		}
+		f0 := makeWallpaper()
+		f1 := makeWallpaper()
+		winRect := Rect{450, 180, 1350, 820}
+		fill(f1, winRect, color.RGBA{245, 245, 248, 255})
+		obs0 := s.NewObservation(f0, "", image.Pt(100, 100), true, 0)
+		obs1 := s.NewObservation(f1, "", image.Pt(100, 100), true, 0)
+		obs1.DiffRef = obs0
+		_ = s.ensureEvidence(context.Background(), obs1, CWindow, 0)
+		foundDelta := false
+		for _, ev := range obs1.Evidence(CWindow) {
+			if ev.ProberID == "pixel.delta-window" && ev.Rect.IoU(winRect) > 0.7 {
+				foundDelta = true
+				break
+			}
+		}
+		if !foundDelta {
+			t.Fatalf("delta-window prober missed new window on wallpaper: %+v", obs1.Evidence(CWindow))
+		}
+	})
+
+	// 3. Lock screen (even with a centered password box) is detected and unlocked.
+	t.Run("unlock_lock_screen", func(t *testing.T) {
+		s := newTestSpace(t)
+		locked := newSynthScreen(1920, 1080).img
+		// Small centered greeter/password box on lock screen (no panel).
+		fill(locked, Rect{760, 480, 1160, 560}, color.RGBA{240, 240, 245, 255})
+		unlocked := newSynthScreen(1920, 1080).withPanel().img
+		src := &frameSource{frames: []image.Image{locked, unlocked, unlocked}}
+		act := &fakeActuator{advance: src.advance}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "unlock", Request: "unlock the lock screen", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" || !strings.Contains(rep.detail, "unlocked") {
+			t.Fatalf("status=%q detail=%q clicks=%v keys=%v", rep.status, rep.detail, act.clicks, act.keys)
+		}
+	})
+}

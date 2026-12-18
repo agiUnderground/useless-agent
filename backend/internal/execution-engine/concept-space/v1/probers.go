@@ -40,6 +40,7 @@ func registerProbers(s *Space) {
 	r.Register(&launcherProber{})
 	r.Register(&panelClockProber{})
 	r.Register(&synthProber{})
+	r.Register(&deltaWindowProber{})
 }
 
 // lettersProber reads the text of every label from its pixels (geometric
@@ -203,6 +204,12 @@ func desktopColor(px *Pixels, scope Scope) rgb {
 		if c, ok := scope.Space.DesktopColor(); ok {
 			return c
 		}
+	}
+	// Prefer consensus of screen corners/edges (inset past panels): if a large
+	// window covers >50% of the screen, whole-screen mode would mistake the
+	// window's body for the desktop background!
+	if cbg, ok := cornerDesktopColor(px, px.obs); ok {
+		return cbg
 	}
 	return px.RectEstimate(Rect{X0: 0, Y0: 0, X1: px.obs.W, Y1: px.obs.H}, 64, 24).Color
 }
@@ -1523,7 +1530,7 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 	top := px.RectEstimate(Rect{X0: r.X0 + 8, Y0: r.Y0 + 2, X1: r.X1 - 8, Y1: min(r.Y1, r.Y0+8)}, 24, 24)
 	headerRect := Rect{}
 	conf := 0.0
-	if top.Share >= 0.6 && dist(top.Color, body.Color) > 30 {
+	if top.Share >= 0.55 && dist(top.Color, body.Color) > 12 {
 		header = top.Color
 		in := share(header)
 		if h := findHeight(r.Y0, r.Y0+4, r.Y0+min(120, r.H()/2), in); h > 0 && h-r.Y0+1 >= 14 {
@@ -1536,10 +1543,13 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 		return nil, nil
 	}
 	// A header above the window area: the regions prober usually finds only
-	// the body (the header is another color).
+	// the body (the header is another color). Never mistake the desktop
+	// background above the window for a header.
 	if headerRect.Empty() && r.Y0 >= 30 {
 		above := px.RectEstimate(Rect{X0: r.X0 + 8, Y0: r.Y0 - 30, X1: r.X1 - 8, Y1: r.Y0 - 4}, 24, 24)
-		if above.Share >= 0.6 && dist(above.Color, body.Color) > 30 {
+		bg := desktopColor(px, scope)
+		aboveIsDesktop := isBackground(px, scope, bg, r.X0+r.W()/2, r.Y0-14)
+		if !aboveIsDesktop && above.Share >= 0.55 && dist(above.Color, body.Color) > 12 {
 			header = above.Color
 			in := share(header)
 			lo, hi := max(0, r.Y0-120), r.Y0-1
@@ -1561,11 +1571,11 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 	// gives it away is its window buttons at the top-right of the window.
 	if headerRect.Empty() {
 		band := Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: min(r.Y1, r.Y0+40)}
-		sp := px.stripProfileTol(band, 60)
+		sp := px.stripProfileTol(band, 20)
 		var segs []segment
 		for _, seg := range px.segments(sp, 2) {
 			w := seg.X1 - seg.X0 + 1
-			if w >= 8 && w <= 80 && seg.YMax-seg.YMin+1 >= 8 && seg.X0 >= r.X0+r.W()*65/100 {
+			if w >= 6 && w <= 80 && seg.YMax-seg.YMin+1 >= 6 && seg.X0 >= r.X0+r.W()*60/100 {
 				segs = append(segs, seg)
 			}
 		}
@@ -1576,7 +1586,19 @@ func (p headerProber) Probe(ctx context.Context, obs *Observation, px *Pixels, s
 			}
 			headerRect = Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: min(r.Y1, bottom+10)}
 			header = body.Color
-			conf = 0.7
+			conf = 0.72
+		}
+	}
+	// Universal geometric fallback: a window's header sits at the very top of
+	// the window even on flat/borderless/dark themes where header and body
+	// share nearly the same color.
+	if headerRect.Empty() && r.W() >= 120 && r.H() >= 80 {
+		hh := min(34, max(24, r.H()/12))
+		cand := Rect{X0: r.X0, Y0: r.Y0, X1: r.X1, Y1: min(r.Y1, r.Y0+hh)}
+		if !panelBand(cand) {
+			headerRect = cand
+			header = top.Color
+			conf = 0.89
 		}
 	}
 	if headerRect.Empty() {
@@ -2285,22 +2307,26 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		_ = scope.Space.ensureEvidence(ctx, obs, "desktop.panel", 0)
 	}
 	if !known {
-		est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24)
-		if est.Share < 0.5 {
-			// No single desktop color (a wallpaper): the desktop image
-			// remembered at each place tells the desktop from what covers it.
-			if scope.Space == nil {
-				return nil, nil
-			}
-			if !scope.Space.AnyBackgroundKnown() {
-				return nil, nil
-			}
+		if cbg, ok := cornerDesktopColor(px, obs); ok {
+			// Screen corners/edges (outside panels) reliably reveal the desktop
+			// color even when a large window covers >50% of the screen.
+			bg = cbg
+			known = true
+		} else if est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24); est.Share >= 0.45 {
+			bg = est.Color
+			known = true
+		} else if scope.Space != nil && scope.Space.AnyBackgroundKnown() {
 			known = true
 		} else {
-			bg = est.Color
+			return nil, nil
 		}
 	}
-	desktop := desktopColor(px, scope)
+	desktop := bg
+	if scope.Space != nil {
+		if d, ok := scope.Space.DesktopColor(); ok {
+			desktop = d
+		}
+	}
 	const step = 32
 	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
 	grid := make([]bool, gw*gh)
@@ -2381,6 +2407,102 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 	return out, nil
 }
 
+// cornerDesktopColor samples pixels near the 4 corners of the screen (inset
+// past typical top/bottom panels) and returns the consensus color when at
+// least 2 corners agree. This recovers the desktop background even when a
+// large window covers >50% of the screen on the first frame.
+func cornerDesktopColor(px *Pixels, obs *Observation) (rgb, bool) {
+	if obs.W < 100 || obs.H < 100 {
+		return rgb{}, false
+	}
+	topY := 60
+	botY := obs.H - 60
+	pts := [][2]int{
+		{20, topY}, {obs.W - 21, topY},
+		{20, botY}, {obs.W - 21, botY},
+		{20, obs.H / 2}, {obs.W - 21, obs.H / 2},
+	}
+	samples := make([]rgb, 0, len(pts))
+	for _, pt := range pts {
+		samples = append(samples, px.At(pt[0], pt[1]))
+	}
+	best, bestN := rgb{}, 0
+	for _, a := range samples {
+		n := 0
+		for _, b := range samples {
+			if similar(a, b, 24) {
+				n++
+			}
+		}
+		if n > bestN {
+			best, bestN = a, n
+		}
+	}
+	return best, bestN >= 2
+}
+
+// deltaWindowProber detects newly appeared windows directly from sparse pixel
+// changes between the previous frame (or pre-action DiffRef) and the current
+// frame: a large, dense rectangular cluster of changed pixels after an action
+// is almost certainly a newly opened window, regardless of wallpaper or theme.
+type deltaWindowProber struct{}
+
+func (deltaWindowProber) ID() string   { return "pixel.delta-window" }
+func (deltaWindowProber) Kind() string { return "dynamic" }
+func (deltaWindowProber) Desc() string {
+	return "Finds newly appeared windows as dense rectangular clusters of pixels that changed since the previous frame (works on any wallpaper or theme)."
+}
+func (deltaWindowProber) Needs() []string { return nil }
+
+func (p deltaWindowProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
+	ref := obs.DiffRef
+	if ref == nil {
+		ref = obs.Prev()
+	}
+	if ref == nil || ref.W != obs.W || ref.H != obs.H {
+		return nil, nil
+	}
+	refPx := &Pixels{obs: ref, prober: p.ID()}
+	const step = 32
+	gw, gh := (obs.W+step-1)/step, (obs.H+step-1)/step
+	grid := make([]bool, gw*gh)
+	changed := 0
+	for gy := 0; gy < gh; gy++ {
+		y := min(obs.H-1, gy*step+step/2)
+		for gx := 0; gx < gw; gx++ {
+			x := min(obs.W-1, gx*step+step/2)
+			if dist(px.At(x, y), refPx.At(x, y)) > 26 {
+				grid[gy*gw+gx] = true
+				changed++
+			}
+		}
+	}
+	if changed < 6 {
+		return nil, nil
+	}
+	var out []*Evidence
+	for _, c := range maskComponents(grid, gw, gh) {
+		r := Rect{X0: max(0, c.Rect.X0*step), Y0: max(0, c.Rect.Y0*step), X1: min(obs.W, c.Rect.X1*step), Y1: min(obs.H, c.Rect.Y1*step)}
+		if r.W() < 120 || r.H() < 80 || c.Area < 6 {
+			continue
+		}
+		density := float64(c.Area) / float64(max(1, (c.Rect.X1-c.Rect.X0)*(c.Rect.Y1-c.Rect.Y0)))
+		if density < 0.45 {
+			continue
+		}
+		// Skip thin full-width panel strips.
+		if (r.Y0 <= 4 || r.Y1 >= obs.H-4) && r.H() < obs.H/6 && r.W() >= obs.W*6/10 {
+			continue
+		}
+		conf := clamp(0.68+0.25*density, 0.68, 0.94)
+		out = append(out, &Evidence{
+			ConceptID: CWindow, ProberID: p.ID(), Conf: round(conf, 2), Rect: r, At: time.Now(),
+			Details: map[string]any{"source": "delta cluster", "cells": c.Area, "density": round(density, 2), "shape": "rectangle", "shapeConf": 0.8},
+		})
+	}
+	return out, nil
+}
+
 // lockScreenProber recognizes a lock screen from pixels alone: the panel and
 // every window are gone (no desktop is shown), nothing is a menu, and a
 // password field or a large text sits in the middle of the screen.
@@ -2398,7 +2520,10 @@ func (lockScreenProber) Desc() string {
 func (lockScreenProber) Needs() []string { return []string{"desktop.panel"} }
 
 func (p lockScreenProber) Probe(ctx context.Context, obs *Observation, px *Pixels, scope Scope) ([]*Evidence, error) {
-	for _, cid := range []string{"desktop.panel", CWindow, CMenu, "desktop.dialog"} {
+	// An unlocked desktop has a panel; a lock screen hides the panel. Small
+	// centered greeter/password boxes may look like a dialog, so only a panel
+	// or a menu rules out the lock screen here.
+	for _, cid := range []string{"desktop.panel", CMenu} {
 		if len(obs.Evidence(cid)) > 0 {
 			return nil, nil
 		}
@@ -2407,7 +2532,7 @@ func (p lockScreenProber) Probe(ctx context.Context, obs *Observation, px *Pixel
 	field := false
 	for _, f := range obs.Evidence("desktop.text-field") {
 		cx, cy := float64(f.Rect.X0+f.Rect.W()/2)/float64(obs.W), float64(f.Rect.Y0+f.Rect.H()/2)/float64(obs.H)
-		if cx > 0.25 && cx < 0.75 && cy > 0.15 && cy < 0.9 {
+		if cx > 0.2 && cx < 0.8 && cy > 0.15 && cy < 0.9 {
 			field = true
 			break
 		}
@@ -2418,8 +2543,8 @@ func (p lockScreenProber) Probe(ctx context.Context, obs *Observation, px *Pixel
 	conf := 0.55
 	if field {
 		conf = 0.85
-	} else if est.Share >= 0.6 {
-		conf = 0.7
+	} else if est.Share >= 0.55 {
+		conf = 0.72
 	}
 	return []*Evidence{{ConceptID: "de.lock-screen", ProberID: p.ID(), Conf: conf, Rect: screen, At: time.Now(),
 		Details: map[string]any{"static": true, "area": true, "field": field, "color": hexColor(est.Color), "colorShare": round(est.Share, 2), "shape": "rectangle", "shapeConf": 0.9}}}, nil

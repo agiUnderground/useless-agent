@@ -51,6 +51,11 @@ func seedTheWorld6(g *Graph) {
 			g.AddEdge(st.byAction, st.id, RelCauses, 0.9, nil)
 		}
 	}
+	// Focus causality: keyboard input (keys, typing) requires the target window
+	// or control to have input focus; clicking a window/control gives it focus.
+	g.AddEdge("act.key", "state.focused", RelRequires, 0.92, map[string]any{"note": "keys go to whichever window currently has input focus"})
+	g.AddEdge("act.type", "state.focused", RelRequires, 0.95, map[string]any{"note": "typed text requires keyboard focus on the target"})
+	g.AddEdge("act.click", "state.focused", RelCauses, 0.95, map[string]any{"note": "clicking a window or input field gives it keyboard focus"})
 
 	// 2. Common desktop shortcut actions wired to primitives.
 	shortcuts := []struct {
