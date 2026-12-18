@@ -51,6 +51,11 @@
 * Models can be starred as favorites in the model picker (☆ next to each model); starred models are always listed at the top of the dropdown and the stars are saved per user on the backend.
 
 #### Bugfixes
+* Fixed four core Concept space recognition & planning bugs:
+  * **Wallpaper window detection**: `pixel.cover` now checks the per-cell remembered wallpaper (`AnyBackgroundKnown`) *before* `cornerDesktopColor`, so wallpaper desktops detect windows cleanly instead of collapsing to a single corner color.
+  * **Open applications menu detection**: made `desktop.menu-entry` optional on `desktop.applications-menu` so open launcher menus are no longer hard-rejected during verification frames where text reading is skipped.
+  * **Display / system settings**: linked `sys.*` settings concepts via `is-a → desktop.settings` and added DE-specific `done-by` commands (`xfce4-display-settings`, `kcmshell6 kcm_kscreen`, `gnome-control-center display`, power/wallpaper settings) so `"open display settings"` opens the settings window instead of looking for a `"display"` element on screen.
+  * **Relative spatial geometry**: implemented `rel.left-of`, `rel.right-of`, `rel.next-to`, and `rel.outside` in `spatialConf` (`eval.go`).
 * Eliminated major false-positive completions and fixed regional window closing & side-dragging:
   * Stacked-window closure verification now trusts X11 window count drops when available and requires ≥60% interior pixel replacement (`interiorReplaced`) when pixels-only, so button hovers, focus rings, or blinking cursors never falsely report a window as closed.
   * Launching an unlisted program (`handleUnknownProgram`) now fails honestly if no window appears instead of reporting `completed`.

@@ -690,7 +690,7 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 	e("desktop.menu-entry", CIcon, RelHasPart, 0.5, map[string]any{"optional": true})
 	e("desktop.menu-entry", CAbstractActClick, RelAffords, 0.95, nil)
 	e("desktop.menu-entry", "act.open", RelAffords, 0.9, nil)
-	e("desktop.applications-menu", "desktop.menu-entry", RelHasPart, 0.9, map[string]any{"count": -1})
+	e("desktop.applications-menu", "desktop.menu-entry", RelHasPart, 0.9, map[string]any{"count": -1, "optional": true})
 	e("desktop.applications-menu", "act.close", RelAffords, 0.95, nil)
 	// The applications button opens the applications menu (below it).
 	// The menu opens on the panel's side that faces the screen: under a top

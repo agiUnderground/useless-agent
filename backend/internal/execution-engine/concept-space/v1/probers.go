@@ -2307,15 +2307,16 @@ func (p coverProber) Probe(ctx context.Context, obs *Observation, px *Pixels, sc
 		_ = scope.Space.ensureEvidence(ctx, obs, "desktop.panel", 0)
 	}
 	if !known {
-		if cbg, ok := cornerDesktopColor(px, obs); ok {
-			// Screen corners/edges (outside panels) reliably reveal the desktop
-			// color even when a large window covers >50% of the screen.
+		if scope.Space != nil && scope.Space.AnyBackgroundKnown() {
+			// Per-cell remembered wallpaper is the most accurate background model.
+			known = true
+		} else if cbg, ok := cornerDesktopColor(px, obs); ok {
+			// Screen corners/edges (outside panels) reliably reveal a solid
+			// desktop color even when a large window covers >50% of the screen.
 			bg = cbg
 			known = true
 		} else if est := px.RectEstimate(Rect{X0: 0, Y0: 0, X1: obs.W, Y1: obs.H}, 64, 24); est.Share >= 0.45 {
 			bg = est.Color
-			known = true
-		} else if scope.Space != nil && scope.Space.AnyBackgroundKnown() {
 			known = true
 		} else {
 			return nil, nil

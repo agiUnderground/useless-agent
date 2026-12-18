@@ -397,6 +397,26 @@ func spatialConf(relation string, a, ref Rect) float64 {
 		}
 		gap := max(0, a.Y0-ref.Y1)
 		return clamp01(1 - float64(gap)/200)
+	case "rel.left-of":
+		if cx >= ref.X0 || a.Y1 <= ref.Y0 || a.Y0 >= ref.Y1 {
+			return 0.02
+		}
+		gap := max(0, ref.X0-a.X1)
+		return clamp01(1 - float64(gap)/300)
+	case "rel.right-of":
+		if cx <= ref.X1 || a.Y1 <= ref.Y0 || a.Y0 >= ref.Y1 {
+			return 0.02
+		}
+		gap := max(0, a.X0-ref.X1)
+		return clamp01(1 - float64(gap)/300)
+	case "rel.next-to":
+		if a.Y1 <= ref.Y0 || a.Y0 >= ref.Y1 {
+			return 0.02
+		}
+		gap := max(0, max(ref.X0-a.X1, a.X0-ref.X1))
+		return clamp01(1 - float64(gap)/200)
+	case "rel.outside":
+		return clamp01(1 - ref.ContainmentOf(a))
 	case "rel.near":
 		return clamp01(1 - rectDistance(a, ref)/150)
 	}

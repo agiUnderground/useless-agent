@@ -50,7 +50,8 @@ func seedTheWorld4(g *Graph) {
 			case "media":
 				g.AddEdge(id, "act.set", RelAffords, 0.6, nil)
 			case "sys":
-				g.AddEdge(id, "act.open", RelAffords, 0.7, nil)
+				g.AddEdge(id, "desktop.settings", RelIsA, 0.9, nil)
+				g.AddEdge(id, "act.open", RelAffords, 0.85, nil)
 				g.AddEdge(id, "act.set", RelAffords, 0.7, nil)
 			case "app":
 				g.AddEdge(id, "act.open", RelAffords, 0.9, nil)
@@ -138,6 +139,27 @@ func seedTheWorld4(g *Graph) {
 		"storage", "removable drive", "mount", "unmount", "eject", "safe removal",
 		"notification settings",
 	})
+	// Direct commands for common system settings pages (inheriting desktop.settings as fallback).
+	for _, sc := range []struct {
+		id, cmd, de string
+		p           float64
+	}{
+		{"sys.display-settings", "xfce4-display-settings", "xfce", 0.9},
+		{"sys.display-settings", "kcmshell6 kcm_kscreen", "kde", 0.9},
+		{"sys.display-settings", "kcmshell5 kcm_kscreen", "kde", 0.8},
+		{"sys.display-settings", "gnome-control-center display", "gnome", 0.9},
+		{"sys.power-settings", "xfce4-power-manager-settings", "xfce", 0.9},
+		{"sys.power-settings", "kcmshell6 kcm_powerdevilprofilesconfig", "kde", 0.85},
+		{"sys.power-settings", "gnome-control-center power", "gnome", 0.9},
+		{"sys.wallpaper-settings", "xfdesktop-settings", "xfce", 0.9},
+		{"sys.wallpaper-settings", "gnome-control-center background", "gnome", 0.9},
+	} {
+		meta := map[string]any{"cmd": sc.cmd}
+		if sc.de != "" {
+			meta["requires"] = sc.de
+		}
+		g.AddEdge(sc.id, "command", RelDoneBy, sc.p, meta)
+	}
 	// 13 time
 	group("time", KindAbstract, "time", "%s as a span of time", []string{
 		"millisecond", "second", "minute", "hour", "day", "week",
