@@ -115,19 +115,29 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
   const [listening, setListening] = useState(false);
   const [speechSupported] = useState(() => typeof window !== 'undefined' && Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition));
   const recognizerRef = useRef<any>(null);
+  const restartTimerRef = useRef<number | null>(null);
   const committedRef = useRef('');
   const listeningRef = useRef(false);
   const messageRef = useRef(message);
   messageRef.current = message;
+  const onSendMessageRef = useRef(onSendMessage);
+  onSendMessageRef.current = onSendMessage;
+  const userAssistActiveRef = useRef(userAssistActive);
+  userAssistActiveRef.current = userAssistActive;
 
   const stopListening = () => {
     listeningRef.current = false;
     setListening(false);
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     try {
       recognizerRef.current?.stop();
     } catch {
       /* not running */
     }
+    recognizerRef.current = null;
     committedRef.current = '';
   };
 
@@ -149,7 +159,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       const noDevice = e instanceof DOMException && e.name === 'NotFoundError';
       alert(
         noDevice
-          ? 'The browser finds no microphone on this machine (Firefox needs PulseAudio/PipeWire and an input device): check about:support → Media, or use a browser on a machine that has a microphone.'
+          ? 'The browser finds no microphone on this machine (Linux browsers need PulseAudio/PipeWire and an input device): check about:support → Media, or use a browser on a machine that has a microphone.'
           : blocked
           ? 'Microphone access is blocked for this site and the browser will not ask again: click the permissions icon at the left of the address bar, allow the microphone, and reload.'
           : 'Microphone access failed: ' + (e instanceof Error ? e.message : String(e)),
@@ -160,43 +170,59 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = navigator.language || 'en-US';
-    committedRef.current = messageRef.current ? messageRef.current + ' ' : '';
-    const sentenceComplete = (text: string) => /[.!?]$/.test(text.trim()) || text.trim().split(/\s+/).length >= 5;
+    committedRef.current = messageRef.current ? messageRef.current.trim() : '';
     rec.onresult = (event: any) => {
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const transcript = res[0]?.transcript ?? '';
+        const transcript = (res[0]?.transcript ?? '').trim();
+        if (!transcript) continue;
         if (res.isFinal) {
-          committedRef.current = (committedRef.current + ' ' + transcript).replace(/\s+/g, ' ').trim() + ' ';
-          const sentence = transcript.trim();
-          // A finished sentence that says something whole goes to the engine
-          // now; the rest keeps accumulating in the field.
-          if (sentence && sentenceComplete(sentence)) {
-            void onSendMessage(sentence, userAssistActive);
-            committedRef.current = committedRef.current.replace(sentence, '').trim();
-            committedRef.current = committedRef.current ? committedRef.current + ' ' : '';
+          // SpeechRecognition marks a result final after the speaker finishes
+          // an utterance (even short commands like "open file manager" without
+          // punctuation). Send immediately via fresh refs and clear the buffer.
+          const full = [committedRef.current, transcript].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+          if (full) {
+            committedRef.current = '';
+            setMessage('');
+            void onSendMessageRef.current(full, userAssistActiveRef.current);
           }
         } else {
-          interim += transcript;
+          interim = interim ? `${interim} ${transcript}` : transcript;
         }
       }
-      setMessage((committedRef.current + ' ' + interim).replace(/\s+/g, ' ').trim());
+      if (interim || committedRef.current) {
+        setMessage([committedRef.current, interim].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim());
+      }
     };
     rec.onerror = (event: any) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        listeningRef.current = false;
-        setListening(false);
+      const code = String(event?.error ?? '');
+      if (code === 'no-speech' || code === 'aborted') {
+        return;
+      }
+      listeningRef.current = false;
+      setListening(false);
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        alert('Microphone or speech recognition permission was denied by the browser.');
+      } else if (code === 'audio-capture') {
+        alert('No microphone audio could be captured. Check that a microphone is connected and selected.');
+      } else if (code === 'network') {
+        alert('Browser speech recognition requires network access to the browser speech service.');
       }
     };
     rec.onend = () => {
-      // The recognizer stops after a pause; keep listening until told not to.
-      if (listeningRef.current) {
-        try {
-          rec.start();
-        } catch {
-          /* already started */
-        }
+      // The recognizer stops after a pause; keep listening until stopped, with
+      // a short delay so transient errors never spin in a tight restart loop.
+      if (listeningRef.current && recognizerRef.current === rec) {
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = null;
+          if (!listeningRef.current || recognizerRef.current !== rec) return;
+          try {
+            rec.start();
+          } catch {
+            /* already started */
+          }
+        }, 250);
       }
     };
     recognizerRef.current = rec;
@@ -221,6 +247,7 @@ const ChatFieldset: React.FC<ChatFieldsetProps> = ({
       // Only clear the message if sending was successful
       const wasSuccessful = await onSendMessage(message, userAssistActive);
       if (wasSuccessful) {
+        committedRef.current = '';
         setMessage('');
       }
     }

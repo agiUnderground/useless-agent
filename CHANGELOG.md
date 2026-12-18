@@ -51,6 +51,7 @@
 * Models can be starred as favorites in the model picker (☆ next to each model); starred models are always listed at the top of the dropdown and the stars are saved per user on the backend.
 
 #### Bugfixes
+* Fixed chat voice input (`ChatFieldset.tsx`): short spoken commands without punctuation (e.g. `"open file manager"`, `"show time"`, `"close all windows"`) now submit immediately when `SpeechRecognition` marks an utterance final instead of requiring ≥5 words or punctuation; fixed stale `onSendMessage`/`userAssistActive` closures when switching sessions while listening; prevented tight restart loops on fatal `SpeechRecognition` errors (`audio-capture`, `network`, `not-allowed`) and cleared the voice buffer on manual Send.
 * Fixed newly created windows being missed during verification even on solid backgrounds:
   * `looksLikeMenu` no longer rejects large application windows (`≥480×360`) that contain regular text lines (like file managers or terminals) as submenus.
   * `coverProber` no longer leaves fallback `desktop` color at zero (`rgb{0,0,0}`) when `AnyBackgroundKnown()` is partially populated; always falls back to `desktopColor()` for unlearned cells.
