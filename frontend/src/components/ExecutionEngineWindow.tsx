@@ -18,8 +18,11 @@ export default function ExecutionEngineWindow() {
   const [busy, setBusy] = useState(false);
   const [follow, setFollow] = useState(true);
   const timer = useRef<number | null>(null);
+  const inFlight = useRef(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       const response = await fetch(CONFIG.getHttpUrl(host, '/concept-space/state'), { signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -30,6 +33,8 @@ export default function ExecutionEngineWindow() {
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return;
       setError((e as Error)?.message ?? 'concept space unavailable');
+    } finally {
+      inFlight.current = false;
     }
   }, [host]);
 

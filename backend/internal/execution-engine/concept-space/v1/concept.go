@@ -593,33 +593,58 @@ func (g *Graph) ProberConcepts(proberID string) []string {
 	return out
 }
 
-// Neighborhood returns the concepts within depth hops of id and the edges
-// among them (for graph visualization).
+// Neighborhood returns a bounded, high-signal subgraph within depth hops of
+// id (at most maxNodes nodes and maxEdges edges, prioritized by hop distance
+// and edge probability) so hub concepts never explode the UI graph renderer.
 func (g *Graph) Neighborhood(id string, depth int) ([]*Concept, []*Edge) {
+	const maxNodes = 48
+	const maxEdges = 120
 	seen := map[string]bool{id: true}
+	selected := []string{id}
 	frontier := []string{id}
-	for d := 0; d < depth; d++ {
-		var next []string
+	for d := 0; d < depth && len(selected) < maxNodes; d++ {
+		type cand struct {
+			id string
+			p  float64
+		}
+		best := map[string]float64{}
 		for _, cur := range frontier {
 			for _, e := range g.out[cur] {
-				if !seen[e.To] {
-					seen[e.To] = true
-					next = append(next, e.To)
+				if !seen[e.To] && e.P > best[e.To] {
+					best[e.To] = e.P
 				}
 			}
 			for _, e := range g.in[cur] {
-				if !seen[e.From] {
-					seen[e.From] = true
-					next = append(next, e.From)
+				if !seen[e.From] && e.P > best[e.From] {
+					best[e.From] = e.P
 				}
 			}
 		}
+		cands := make([]cand, 0, len(best))
+		for cid, p := range best {
+			cands = append(cands, cand{cid, p})
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].p != cands[j].p {
+				return cands[i].p > cands[j].p
+			}
+			return cands[i].id < cands[j].id
+		})
+		var next []string
+		for _, c := range cands {
+			if len(selected) >= maxNodes {
+				break
+			}
+			seen[c.id] = true
+			selected = append(selected, c.id)
+			next = append(next, c.id)
+		}
 		frontier = next
 	}
-	var nodes []*Concept
-	for _, cid := range g.order {
-		if seen[cid] {
-			nodes = append(nodes, g.concepts[cid])
+	nodes := make([]*Concept, 0, len(selected))
+	for _, cid := range selected {
+		if c, ok := g.concepts[cid]; ok {
+			nodes = append(nodes, c)
 		}
 	}
 	var edges []*Edge
@@ -627,6 +652,10 @@ func (g *Graph) Neighborhood(id string, depth int) ([]*Concept, []*Edge) {
 		if seen[e.From] && seen[e.To] {
 			edges = append(edges, e)
 		}
+	}
+	if len(edges) > maxEdges {
+		sort.SliceStable(edges, func(i, j int) bool { return edges[i].P > edges[j].P })
+		edges = edges[:maxEdges]
 	}
 	return nodes, edges
 }

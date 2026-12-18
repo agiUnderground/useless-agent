@@ -555,6 +555,22 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   // Real-time WebSocket updates (session-scoped, functional setState only)
   // -------------------------------------------------------------------------
 
+  // Throttle live conceptSpace WebSocket updates (250ms) so multiple active
+  // sessions or rapid verification polls never flood React re-renders.
+  const pendingConceptSnapRef = useRef<CSSnapshot | null>(null);
+  const conceptSnapTimerRef = useRef<number | null>(null);
+  const lastConceptSnapAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (conceptSnapTimerRef.current !== null) {
+        window.clearTimeout(conceptSnapTimerRef.current);
+        conceptSnapTimerRef.current = null;
+      }
+      pendingConceptSnapRef.current = null;
+    };
+  }, []);
+
   const applyExecutionEngineEvent = useCallback((raw: any, sessionId?: string) => {
     if (!raw || typeof raw !== 'object') return;
 
@@ -573,9 +589,27 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
 
     if (eventType === 'conceptSpace') {
-      // Concept space snapshots replace each other wholesale.
       const next = normalizeSnapshot(payload);
-      setConceptSnapshot(prev => (prev && prev.updatedAt > next.updatedAt ? prev : next));
+      const now = Date.now();
+      const elapsed = now - lastConceptSnapAtRef.current;
+      if (elapsed >= 250) {
+        lastConceptSnapAtRef.current = now;
+        pendingConceptSnapRef.current = null;
+        setConceptSnapshot(prev => (prev && prev.updatedAt > next.updatedAt ? prev : next));
+      } else {
+        pendingConceptSnapRef.current = next;
+        if (conceptSnapTimerRef.current === null) {
+          conceptSnapTimerRef.current = window.setTimeout(() => {
+            conceptSnapTimerRef.current = null;
+            const pending = pendingConceptSnapRef.current;
+            pendingConceptSnapRef.current = null;
+            if (pending) {
+              lastConceptSnapAtRef.current = Date.now();
+              setConceptSnapshot(prev => (prev && prev.updatedAt > pending.updatedAt ? prev : pending));
+            }
+          }, 250 - elapsed);
+        }
+      }
       return;
     }
 

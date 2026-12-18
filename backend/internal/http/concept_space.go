@@ -37,10 +37,10 @@ func ConceptSpaceStateHandler(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"snapshot": s.Snapshot(nil),
-		"episodes": s.RecentEpisodes(30),
-		"probers":  s.Registry().List(),
-		"concepts": s.Graph().Concepts(),
+		"snapshot":     s.Snapshot(nil),
+		"episodes":     s.RecentEpisodes(30),
+		"probers":      s.Registry().List(),
+		"conceptCount": s.Graph().ConceptCount(),
 		"memory": map[string]interface{}{
 			"heapAllocMB": ms.HeapAlloc / 1048576, "heapSysMB": ms.HeapSys / 1048576, "sysMB": ms.Sys / 1048576,
 			"objects": ms.HeapObjects, "goroutines": runtime.NumGoroutine(), "framesKept": s.FramesKept(),

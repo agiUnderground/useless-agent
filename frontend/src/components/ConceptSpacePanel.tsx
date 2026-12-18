@@ -167,8 +167,8 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
   const frame = snapshot?.frame;
   const frameUrl = useMemo(() => {
     if (!targetHost || !frame || !frame.id) return null;
-    return `${CONFIG.getHttpUrl(targetHost, '/concept-space/frame')}?id=${frame.id}&at=${encodeURIComponent(frame.at)}`;
-  }, [targetHost, frame?.id, frame?.at]);
+    return `${CONFIG.getHttpUrl(targetHost, '/concept-space/frame')}?id=${frame.id}`;
+  }, [targetHost, frame?.id]);
 
   useEffect(() => {
     if (!frameUrl) return;
@@ -177,9 +177,15 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
     image.onload = () => {
       if (!cancelled) setShownFrameUrl(frameUrl);
     };
+    image.onerror = () => {
+      // Ignore transient frame fetch errors without blocking future updates.
+    };
     image.src = frameUrl;
     return () => {
       cancelled = true;
+      image.onload = null;
+      image.onerror = null;
+      image.src = '';
     };
   }, [frameUrl]);
 
@@ -266,28 +272,30 @@ const ConceptSpacePanel: React.FC<ConceptSpacePanelProps> = ({ sessionId, sessio
 
   const rootConcept = selectedConcept ?? snapshot?.task?.target?.conceptId ?? null;
 
-  // Fetch the concept neighborhood + state.
-  const loadGraph = useCallback(async () => {
+  // Fetch the concept neighborhood + state with proper abort cleanup so
+  // rapid phase changes or session switches never stack overlapping fetches.
+  const loadGraph = useCallback(async (signal: AbortSignal) => {
     if (!targetHost) return;
-    const controller = new AbortController();
     try {
-      const res = await fetch(`${CONFIG.getHttpUrl(targetHost, '/concept-space/graph')}?concept=${encodeURIComponent(rootConcept ?? '')}&depth=2`, { signal: controller.signal });
+      const res = await fetch(`${CONFIG.getHttpUrl(targetHost, '/concept-space/graph')}?concept=${encodeURIComponent(rootConcept ?? '')}&depth=2`, { signal });
       if (!res.ok) throw new Error(`graph fetch failed: ${res.status}`);
       const data = normalizeGraph(await res.json());
+      if (signal.aborted) return;
       setGraph(data.graph);
       setDetail(data.detail ?? null);
       setGraphError(null);
     } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
+      if (signal.aborted || (err as Error)?.name === 'AbortError') return;
       setGraphError((err as Error)?.message ?? 'graph unavailable');
     }
-    return () => controller.abort();
   }, [targetHost, rootConcept]);
 
   useEffect(() => {
     if (!isOpen) return;
-    void loadGraph();
-  }, [isOpen, loadGraph, snapshot?.task?.phase, snapshot?.task?.outcome]);
+    const controller = new AbortController();
+    void loadGraph(controller.signal);
+    return () => controller.abort();
+  }, [isOpen, loadGraph, snapshot?.task?.outcome]);
 
   // The graph is laid out once in a fixed virtual box; the SVG viewBox
   // scales it to the column width, so no size observation (and no layout
