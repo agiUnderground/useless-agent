@@ -455,7 +455,7 @@ func (s *Space) runProber(ctx context.Context, p Prober, obs *Observation, scope
 	scope.Space = s
 	px := &Pixels{obs: obs, prober: p.ID()}
 	start := time.Now()
-	evs, err := p.Probe(ctx, obs, px, scope)
+	evs, err := safeProbe(p, ctx, obs, px, scope)
 	latency := time.Since(start)
 	for _, e := range evs {
 		if e.Conf <= 0 {

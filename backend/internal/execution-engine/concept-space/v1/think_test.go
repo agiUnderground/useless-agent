@@ -362,3 +362,32 @@ func TestBackwardChainingPlanner(t *testing.T) {
 		t.Fatalf("expected positive utility plans when FM is open: %+v", plansWithFM)
 	}
 }
+
+type panicProber struct{}
+
+func (panicProber) ID() string      { return "test.panic" }
+func (panicProber) Kind() string    { return "pixel" }
+func (panicProber) Desc() string    { return "panics intentionally" }
+func (panicProber) Needs() []string { return nil }
+func (panicProber) Probe(context.Context, *Observation, *Pixels, Scope) ([]*Evidence, error) {
+	panic("boom")
+}
+
+func TestSelfHealAndPanicRecovery(t *testing.T) {
+	s := newTestSpace(t)
+	if _, err := safeProbe(panicProber{}, context.Background(), nil, nil, Scope{}); err == nil {
+		t.Fatal("expected error from recovered panic")
+	}
+	s.Memory().SetFact("expired.fact", "", "old", 1.0, "test", time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	if !s.SelfHeal() {
+		t.Fatal("expected SelfHeal to prune expired fact")
+	}
+	if _, ok := s.Memory().GetFact("expired.fact"); ok {
+		t.Fatal("expired fact should have been removed by SelfHeal")
+	}
+	h := s.Health()
+	if h.ProberPanics < 1 || h.HealCount < 1 {
+		t.Fatalf("unexpected health counters: %+v", h)
+	}
+}

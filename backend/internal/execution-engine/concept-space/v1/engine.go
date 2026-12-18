@@ -2461,6 +2461,7 @@ func (r *Runner) finish(status, msg string) error {
 	// Everything the engine saw, thought and did during this task is kept
 	// as one file, so the whole execution can be replayed and studied later.
 	r.s.WriteTaskLog(r.ep, detail)
+	r.s.SelfHeal()
 	r.s.AppendEpisode(EpisodeRecord{ID: r.ep.ID, TaskID: r.ep.TaskID, Target: conceptOr(r.ep.Target), Action: actionOr(r.ep.Target), Status: status,
 		Attempts: len(r.ep.Attempts), StartedAt: r.ep.StartedAt, EndedAt: time.Now(), Duration: time.Since(r.ep.StartedAt), Detail: detail})
 	r.emit(true)
