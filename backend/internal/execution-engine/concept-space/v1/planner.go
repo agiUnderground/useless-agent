@@ -206,11 +206,11 @@ func (s *Space) hasInstalledCommand(target, actionID, activeDE string) bool {
 				(req == "xfce" || req == "kde" || req == "gnome" || req == "mate" || req == "cinnamon") {
 				continue
 			}
-			fields := strings.Fields(cmd)
-			if len(fields) == 0 {
+			bin := commandBinary(cmd)
+			if bin == "" {
 				continue
 			}
-			if strings.HasPrefix(fields[0], "{") || toolAvailable(fields[0]) {
+			if strings.HasPrefix(bin, "{") || toolAvailable(bin) {
 				return true
 			}
 		}

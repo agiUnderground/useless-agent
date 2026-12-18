@@ -391,3 +391,34 @@ func TestSelfHealAndPanicRecovery(t *testing.T) {
 		t.Fatalf("unexpected health counters: %+v", h)
 	}
 }
+
+func TestCloseStackedWindowsAndBackgroundCmd(t *testing.T) {
+	// 1. Compound shell command binary extraction for Xfce/KDE backdrop commands.
+	if b := commandBinary(`mon=$(xrandr --query | awk '/ connected/{print $1; exit}'); xfconf-query -c xfce4-desktop`); b != "xfconf-query" {
+		t.Fatalf("commandBinary(xfce) = %q, want xfconf-query", b)
+	}
+	if b := commandBinary(`for d in $(xfconf-query -l); do xfconf-query -p $d; done`); b != "xfconf-query" {
+		t.Fatalf("commandBinary(for-loop) = %q, want xfconf-query", b)
+	}
+
+	// 2. Closing 2 out of 3 stacked (overlapping) windows closes exactly 2 and leaves the 3rd.
+	s := newTestSpace(t)
+	wRect := Rect{300, 150, 1000, 700}
+	makeWin := func(body color.RGBA) image.Image {
+		sc := newSynthScreen(1920, 1080).withPanel().withWindow(wRect)
+		fill(sc.img, Rect{wRect.X0 + 10, wRect.Y0 + 50, wRect.X1 - 10, wRect.Y1 - 10}, body)
+		return sc.img
+	}
+	f0 := makeWin(color.RGBA{230, 230, 230, 255}) // top window 1
+	f1 := makeWin(color.RGBA{40, 48, 60, 255})    // stacked window 2 revealed underneath
+	f2 := makeWin(color.RGBA{200, 220, 190, 255}) // stacked window 3 revealed underneath
+	src := &frameSource{frames: []image.Image{f0, f1, f1, f2, f2}}
+	act := &fakeActuator{advance: src.advance}
+	rep := &fakeReporter{}
+	r := NewRunner(RunnerDeps{Space: s, TaskID: "close-stacked", Request: "close 2 windows", Reporter: rep, Actuator: act, NoSentinel: true,
+		Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+	_ = r.Run(context.Background())
+	if rep.status != "completed" || !strings.Contains(rep.detail, "closed 2 window") {
+		t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+	}
+}

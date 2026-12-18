@@ -215,7 +215,47 @@ func (r *Runner) activeDE() string {
 	return ""
 }
 
-// commandsFor lists the command lines that do what the way is for, most
+// commandBinary extracts the primary executable name from a shell command line
+// (skipping shell keywords like "for"/"if", variable assignments like
+// "mon=$(...)", and env prefixes like "DEBIAN_FRONTEND=noninteractive").
+func commandBinary(cmd string) string {
+	keywords := map[string]bool{
+		"for": true, "in": true, "do": true, "done": true, "if": true, "then": true,
+		"else": true, "fi": true, "while": true, "case": true, "env": true, "sudo": true,
+	}
+	// Strip $(...) subshells so inner pipelines (e.g. mon=$(xrandr | awk ...))
+	// don't hide the main executable (xfconf-query).
+	var stripped strings.Builder
+	depth := 0
+	for i := 0; i < len(cmd); i++ {
+		if i+1 < len(cmd) && cmd[i] == '$' && cmd[i+1] == '(' {
+			depth++
+			i++
+			continue
+		}
+		if depth > 0 {
+			if cmd[i] == '(' {
+				depth++
+			} else if cmd[i] == ')' {
+				depth--
+			}
+			continue
+		}
+		stripped.WriteByte(cmd[i])
+	}
+	for _, stmt := range strings.FieldsFunc(stripped.String(), func(r rune) bool { return r == ';' || r == '&' || r == '|' }) {
+		for _, f := range strings.Fields(stmt) {
+			if strings.HasPrefix(f, "{") {
+				return f
+			}
+			if strings.Contains(f, "=") || keywords[f] || strings.HasPrefix(f, "$") || strings.HasPrefix(f, "-") || len(f) == 1 {
+				continue
+			}
+			return strings.Trim(f, `"'()`)
+		}
+	}
+	return ""
+}
 // likely first: the target's (and action's) `done-by` edges, prioritized by
 // whether the command's binary is actually installed on this machine and
 // whether it matches the active desktop environment.
@@ -270,11 +310,8 @@ func (r *Runner) commandsFor(res *Resolution, plan Plan) []string {
 					c.deMatch = 0
 				}
 			}
-			// Check whether the command's binary is installed locally.
-			first := ""
-			if fields := strings.Fields(cmd); len(fields) > 0 {
-				first = fields[0]
-			}
+			// Check whether the command's primary executable is installed locally.
+			first := commandBinary(cmd)
 			if strings.HasPrefix(first, "{") {
 				c.installed = true // template resolved later by fillCommand
 			} else if first != "" {

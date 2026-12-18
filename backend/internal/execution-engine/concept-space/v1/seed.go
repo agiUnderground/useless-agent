@@ -794,8 +794,9 @@ func seedReachingWhatIsNotOnScreen(g *Graph) {
 		{"gsettings set org.gnome.desktop.background picture-options 'none' && gsettings set org.gnome.desktop.background primary-color {color}", 0.8, "gnome"},
 		{"gsettings set org.cinnamon.desktop.background picture-options 'none' && gsettings set org.cinnamon.desktop.background primary-color {color}", 0.7, "cinnamon"},
 		{"gsettings set org.mate.background picture-options 'none' && gsettings set org.mate.background primary-color {color}", 0.6, "mate"},
+		{"plasma-apply-wallpaperimage {image}", 0.9, "kde"},
+		{"qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript 'desktops().forEach(function(d){d.wallpaperPlugin=\"org.kde.color\";d.currentConfigGroup=[\"Wallpaper\",\"org.kde.color\",\"General\"];d.writeConfig(\"Color\",\"{color}\");})'", 0.75, "kde"},
 		{"kwriteconfig5 --file plasma-org.kde.plasma.desktop-appletsrc --group Containments --group 1 --group Wallpaper --key plugin org.kde.color && kwriteconfig5 --file plasma-org.kde.plasma.desktop-appletsrc --group Containments --group 1 --group Wallpaper --group org.kde.color --group General --key color {color} && qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript 'desktops().forEach(function(d){d.reloadConfig()})'", 0.5, "kde"},
-		{"plasma-apply-wallpaperimage {image}", 0.5, "kde"},
 		{"gsettings set org.gnome.desktop.background picture-uri file://{image} && gsettings set org.gnome.desktop.background picture-uri-dark file://{image}", 0.5, "gnome"},
 		{"xsetroot -solid {color}", 0.35, ""},
 	} {

@@ -172,7 +172,11 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 	screen := obsRectSize(r)
 	var report []string
 	closed := 0
-	for round := 0; round < 3 && time.Now().Before(deadline); round++ {
+	maxRounds := 6
+	if count > 0 {
+		maxRounds = max(6, count*2+2)
+	}
+	for round := 0; round < maxRounds && time.Now().Before(deadline); round++ {
 		if count > 0 && closed >= count {
 			break
 		}
@@ -278,6 +282,11 @@ func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, m
 			}
 			if !done {
 				report = append(report, fmt.Sprintf("%s at (%d,%d) could not be closed", t.ConceptName, t.Rect.X0, t.Rect.Y0))
+			} else if count == 0 || closed < count {
+				// Re-observe fresh frame immediately after closing a window so
+				// any stacked window uncovered underneath is detected at its
+				// true position and controls.
+				break
 			}
 		}
 		_ = screen

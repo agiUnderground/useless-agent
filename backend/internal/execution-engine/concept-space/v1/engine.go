@@ -2020,11 +2020,33 @@ func (r *Runner) verify(ctx context.Context, res *Resolution, exps []*Expectatio
 					// acted on) and is not identified any more: it is gone. Pixel
 					// change is not required — a window of the desktop's color
 					// barely changes the pixels when it closes.
-					if !still && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
+					// When windows are stacked at overlapping rects, closing the
+					// frontmost window reveals the one underneath at a similar
+					// rect: confirm closure if the X11 window count decreased or
+					// the closed window's own interior pixels changed cleanly.
+					stackedClosed := false
+					if still && (e.ConceptID == CWindow || r.s.graph.IsA(e.ConceptID, CWindow)) {
+						ref := obs.DiffRef
+						if ref == nil {
+							ref = obs.Prev()
+						}
+						if ref != nil {
+							if nNow, nBefore := x11WindowCount(obs), x11WindowCount(ref); nNow >= 0 && nBefore > nNow {
+								stackedClosed = true
+							} else if rectChanged(obs, inst.Rect) {
+								stackedClosed = true
+							}
+						}
+					}
+					if (!still || stackedClosed) && elapsed >= time.Duration(e.MinMs)*time.Millisecond {
 						e.Status = "met"
 						e.ActualMs = elapsed.Milliseconds()
 						e.Rect = inst.Rect
-						r.event("met", e.ConceptID, "", e.ConceptName+" gone", e.MinMs, e.MaxMs, e.ActualMs)
+						note := e.ConceptName + " gone"
+						if stackedClosed {
+							note = e.ConceptName + " closed (stacked window revealed)"
+						}
+						r.event("met", e.ConceptID, "", note, e.MinMs, e.MaxMs, e.ActualMs)
 					}
 					continue
 				}
@@ -2307,6 +2329,21 @@ func rectChanged(obs *Observation, r Rect) bool {
 		}
 	}
 	return total > 0 && changed*100 >= total*15
+}
+
+// x11WindowCount returns the number of windows reported in obs.Windows JSON,
+// or -1 when unavailable.
+func x11WindowCount(obs *Observation) int {
+	if obs == nil || obs.Windows == "" {
+		return -1
+	}
+	var snap struct {
+		Windows []json.RawMessage `json:"windows"`
+	}
+	if err := json.Unmarshal([]byte(obs.Windows), &snap); err != nil {
+		return -1
+	}
+	return len(snap.Windows)
 }
 
 func pendingExpectations(exps []*ExpectationState) []*ExpectationState {
