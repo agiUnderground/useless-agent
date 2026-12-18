@@ -149,6 +149,8 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
   const placeholderRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<SessionRecorder | null>(null);
   const recordingStartedAtRef = useRef(0);
+  const recordingNameRef = useRef<string | undefined>(undefined);
+  const recordingStreamedRef = useRef(false);
   const onSaveRecordingRef = useRef(onSaveRecording);
 
   useEffect(() => {
@@ -163,6 +165,17 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
         blob = await recorder.stop();
       } catch (error) {
         console.error('Failed to finalize session recording:', error);
+        return;
+      }
+      const streamed = recordingStreamedRef.current;
+      recordingStreamedRef.current = false;
+      recordingNameRef.current = undefined;
+      if (streamed) {
+        // Chunks were already flushed append-only to disk.
+        if (!recorderRef.current) {
+          setRecordingSaved(true);
+          window.setTimeout(() => setRecordingSaved(false), 2500);
+        }
         return;
       }
       if (!blob.size) {
@@ -303,7 +316,28 @@ const SessionContainer: React.FC<SessionContainerProps> = ({
       return;
     }
 
-    const recorder = createSessionRecorder(image, selectedFps);
+    const startedAt = Date.now();
+    recordingNameRef.current = undefined;
+    const canStream = Boolean(onSaveRecordingRef.current);
+    recordingStreamedRef.current = canStream;
+    const recorder = createSessionRecorder(image, selectedFps, canStream ? {
+      timesliceMs: 3000,
+      onChunk: async (chunk: Blob) => {
+        const save = onSaveRecordingRef.current;
+        if (!save || !chunk.size) return;
+        const info = await save({
+          sessionId: session.id,
+          sessionIp: session.ip,
+          startedAt,
+          blob: chunk,
+          append: true,
+          name: recordingNameRef.current,
+        });
+        if (info?.name && !recordingNameRef.current) {
+          recordingNameRef.current = info.name;
+        }
+      },
+    } : undefined);
     if (!recorder) {
       setRecordingError('Recording is not supported by this browser');
       return;

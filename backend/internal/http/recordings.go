@@ -59,6 +59,17 @@ func RecordingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(header.Filename)), ".")
 
+		if r.FormValue("append") == "1" {
+			name := strings.TrimSpace(r.FormValue("name"))
+			info, err := storage.AppendSessionRecordingChunk(name, startedAt, session, ext, file)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "Failed to append recording chunk: "+err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, info)
+			return
+		}
+
 		info, err := storage.SaveSessionRecording(startedAt, session, ext, file)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "Failed to save recording: "+err.Error())

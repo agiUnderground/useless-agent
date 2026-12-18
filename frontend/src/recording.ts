@@ -46,11 +46,22 @@ export function formatRecordingTime(ms: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+export interface SessionRecorderOptions {
+  /**
+   * Optional append-only chunk sink. When provided, encoded chunks are handed
+   * off serially as they arrive instead of being retained in browser RAM, so a
+   * tab crash never loses already-recorded data.
+   */
+  onChunk?: (chunk: Blob) => void | Promise<void>;
+  /** Milliseconds between MediaRecorder flushes (default 3000ms for streaming, 1000ms buffered). */
+  timesliceMs?: number;
+}
+
 /**
  * Creates a recorder for the given image element. Returns null when the
  * browser cannot record (no MediaRecorder / canvas capture support).
  */
-export function createSessionRecorder(source: HTMLImageElement, fps: number): SessionRecorder | null {
+export function createSessionRecorder(source: HTMLImageElement, fps: number, options?: SessionRecorderOptions): SessionRecorder | null {
   if (typeof MediaRecorder === 'undefined' || typeof document === 'undefined') {
     return null;
   }
@@ -106,14 +117,24 @@ export function createSessionRecorder(source: HTMLImageElement, fps: number): Se
     }
   }
 
+  const onChunk = options?.onChunk;
+  const timesliceMs = options?.timesliceMs ?? (onChunk ? 3000 : 1000);
   const chunks: Blob[] = [];
+  let chunkChain: Promise<void> = Promise.resolve();
   recorder.ondataavailable = (event: BlobEvent) => {
     if (event.data && event.data.size > 0) {
-      chunks.push(event.data);
+      if (onChunk) {
+        const piece = event.data;
+        chunkChain = chunkChain
+          .then(() => onChunk(piece))
+          .catch((err) => console.error('Failed to flush recording chunk:', err));
+      } else {
+        chunks.push(event.data);
+      }
     }
   };
   try {
-    recorder.start(1000);
+    recorder.start(timesliceMs);
   } catch {
     recorder.start();
   }
@@ -137,16 +158,20 @@ export function createSessionRecorder(source: HTMLImageElement, fps: number): Se
         return stopped;
       }
       stopped = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
+        const finish = () => {
           stream.getTracks().forEach((t) => t.stop());
           const type = recorder.mimeType || mimeType || 'video/webm';
-          resolve(new Blob(chunks, { type }));
+          if (onChunk) {
+            void chunkChain.finally(() => resolve(new Blob([], { type })));
+          } else {
+            resolve(new Blob(chunks, { type }));
+          }
         };
+        recorder.onstop = finish;
         try {
           recorder.stop();
         } catch {
-          stream.getTracks().forEach((t) => t.stop());
-          resolve(new Blob(chunks, { type: recorder.mimeType || mimeType || 'video/webm' }));
+          finish();
         }
       });
       return stopped;

@@ -97,6 +97,10 @@ export interface RecordingUpload {
   /** Epoch milliseconds when the recording started. */
   startedAt: number;
   blob: Blob;
+  /** When true, appends the blob as an incremental chunk to the file. */
+  append?: boolean;
+  /** Existing recording filename returned by the first append chunk. */
+  name?: string;
 }
 
 const AUTH_STORAGE_KEY = 'ua_auth';
@@ -265,6 +269,12 @@ export const api = {
     form.append('sessionId', payload.sessionId);
     form.append('sessionIp', payload.sessionIp);
     form.append('startedAt', new Date(payload.startedAt).toISOString());
+    if (payload.append) {
+      form.append('append', '1');
+      if (payload.name) {
+        form.append('name', payload.name);
+      }
+    }
 
     const headers: Record<string, string> = {};
     if (token) {

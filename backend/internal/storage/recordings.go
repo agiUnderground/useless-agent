@@ -90,6 +90,72 @@ func SaveSessionRecording(startedAt time.Time, session, ext string, r io.Reader)
 	}, nil
 }
 
+// AppendSessionRecordingChunk appends a media chunk to an append-only session
+// recording file under <artifacts>/session-recording. When name is empty (first
+// chunk), a new unique file is created; subsequent chunks append to that file
+// and sync to disk so a browser crash never loses already-recorded video.
+func AppendSessionRecordingChunk(name string, startedAt time.Time, session, ext string, r io.Reader) (*RecordingInfo, error) {
+	dir, err := GetSessionRecordingsDir()
+	if err != nil {
+		return nil, err
+	}
+	if !recordingExts[ext] {
+		ext = "webm"
+	}
+
+	var dst string
+	cleanName := strings.TrimSpace(name)
+	if cleanName != "" {
+		base := filepath.Base(cleanName)
+		if base == "." || base == "/" || base == ".." || strings.ContainsAny(base, `/\`) {
+			return nil, fmt.Errorf("invalid recording name")
+		}
+		dst = filepath.Join(dir, base)
+	} else {
+		label := sanitizeForFilename(session)
+		stamp := startedAt.UTC().Format("20060102_150405")
+		dst = filepath.Join(dir, fmt.Sprintf("%s_%s.%s", stamp, label, ext))
+		for i := 1; ; i++ {
+			if _, err := os.Stat(dst); err != nil {
+				break
+			}
+			dst = filepath.Join(dir, fmt.Sprintf("%s_%s-%02d.%s", stamp, label, i, ext))
+		}
+	}
+
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return nil, err
+	}
+	_, copyErr := io.Copy(f, r)
+	syncErr := f.Sync()
+	stat, statErr := f.Stat()
+	closeErr := f.Close()
+	if copyErr != nil {
+		return nil, copyErr
+	}
+	if syncErr != nil {
+		return nil, syncErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	var size int64
+	if statErr == nil {
+		size = stat.Size()
+	}
+
+	now := time.Now().UTC()
+	rel, _ := filepath.Rel(config.GetArtifactsDir(), dst)
+	return &RecordingInfo{
+		Name:      filepath.Base(dst),
+		Path:      filepath.ToSlash(rel),
+		Size:      size,
+		StartedAt: startedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: now.Format(time.RFC3339),
+	}, nil
+}
+
 // ListSessionRecordings lists saved recordings, newest first.
 func ListSessionRecordings() ([]RecordingInfo, error) {
 	dir := filepath.Join(config.GetArtifactsDir(), recordingsDirName)
