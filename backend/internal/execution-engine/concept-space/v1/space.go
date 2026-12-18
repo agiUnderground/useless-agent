@@ -64,9 +64,11 @@ type Space struct {
 	bgChanged  []int64     // since when a known cell has been different
 	bgAnyKnown atomic.Bool // some cell is known (read without the space's lock)
 
-	current  *Episode
-	episodes []EpisodeRecord
-	memory   *ConceptMemory
+	current         *Episode
+	episodes        []EpisodeRecord
+	memory          *ConceptMemory
+	llmBackoffUntil time.Time
+	llmLastErr      string
 }
 
 var defaultSpace struct {
@@ -255,6 +257,29 @@ func (s *Space) Config() Config { return s.config }
 
 // Memory returns the working concept memory and world timeline.
 func (s *Space) Memory() *ConceptMemory { return s.memory }
+
+// LLMAllowed reports whether an optional LLM call may be attempted right now
+// (returns false during cooldown after a recent API failure so the engine
+// keeps moving locally without stalling).
+func (s *Space) LLMAllowed() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return time.Now().After(s.llmBackoffUntil)
+}
+
+// RecordLLMFailure puts optional LLM calls into a brief cooldown and notes the
+// failure in working memory without stopping the engine.
+func (s *Space) RecordLLMFailure(err error) {
+	s.mu.Lock()
+	s.llmBackoffUntil = time.Now().Add(45 * time.Second)
+	if err != nil {
+		s.llmLastErr = err.Error()
+	}
+	s.mu.Unlock()
+	if err != nil && s.memory != nil {
+		s.memory.SetFact("llm.last-error", "", err.Error(), 1.0, "probe", 2*time.Minute)
+	}
+}
 
 // Close flushes and closes the store.
 func (s *Space) Close() error {

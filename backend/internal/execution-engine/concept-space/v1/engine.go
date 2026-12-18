@@ -462,12 +462,28 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.event("judge", res.ConceptID, "", fmt.Sprintf("refused without confirmation: %s", why))
 		return r.fail(ctx, fmt.Sprintf("%s — %s. Nothing was done; ask again with an explicit confirmation to do it anyway", why, res.ActionName))
 	}
-	// Closing everything there is.
+	// Unknown/unlisted program launch ("launch spotify", "open nonexistentapp"):
+	// probe PATH and .desktop entries locally before wasting time on screen retries.
+	if unk, _ := res.Params["unknownProgram"].(bool); unk && (res.ActionID == "act.open" || res.ActionID == "act.run") {
+		return r.handleUnknownProgram(ctx, res)
+	}
+	// Filesystem search ("find config.json in file system", "search for notes.txt").
+	if (res.ActionID == "act.find" || res.ActionID == "act.search") && res.Params["query"] != nil {
+		return r.findInFilesystem(ctx, res)
+	}
+	// Closing everything or closing/minimizing N windows.
 	switch res.ActionID {
 	case "act.close":
+		if n, _ := res.Params["count"].(int); n > 0 {
+			return r.closeWindows(ctx, res, n, false, false)
+		}
 		// "close" with nothing named: everything there is to close.
 		if actOn == "display" || actOn == "desktop" {
 			return r.closeAll(ctx, res, false, false)
+		}
+	case "act.minimize":
+		if n, _ := res.Params["count"].(int); n > 0 {
+			return r.closeWindows(ctx, res, n, true, false)
 		}
 	case "act.close-all", "act.close-others":
 		return r.closeAll(ctx, res, false, res.ActionID == "act.close-others")
@@ -706,6 +722,14 @@ func (r *Runner) Run(ctx context.Context) error {
 					notes = append(notes, fmt.Sprintf("%s did not start anything", cmds[n]))
 				}
 			}
+		}
+		// Fast-fail if we tried to open a known program that has no installed
+		// binary or .desktop entry on this machine (no point retrying 4 rounds).
+		if round == 0 && res.ActionID == "act.open" && r.s.graph.IsA(actOn, "program") && !r.anyCommandInstalled(actOn) {
+			msg := fmt.Sprintf("%s is not installed on this computer (no matching command or desktop entry found)", res.ConceptName)
+			r.s.Memory().SetFact("installed:"+strings.ToLower(res.ConceptName), actOn, false, 1.0, "probe", 2*time.Minute)
+			r.event("judge", actOn, "env.installed", msg)
+			return r.fail(ctx, msg)
 		}
 	}
 	if len(notes) == 0 {
@@ -979,16 +1003,20 @@ func (r *Runner) resolve(ctx context.Context) *Resolution {
 		r.emit(true)
 		return res
 	}
-	if r.deps.LLM == nil {
+	if r.deps.LLM == nil || !r.s.LLMAllowed() {
 		return nil
 	}
 	r.ep.LLMRequests++
 	if r.deps.LLMRequests != nil {
 		r.deps.LLMRequests(1)
 	}
-	res = ResolveWithLLM(ctx, r.deps.LLM, r.deps.Provider, r.deps.Model, r.deps.Thinking, r.s.graph, r.deps.Request)
+	llmCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	res = ResolveWithLLM(llmCtx, r.deps.LLM, r.deps.Provider, r.deps.Model, r.deps.Thinking, r.s.graph, r.deps.Request)
 	if res != nil {
 		res.By = "llm"
+	} else if llmCtx.Err() != nil {
+		r.s.RecordLLMFailure(llmCtx.Err())
 	}
 	return res
 }
@@ -1444,8 +1472,12 @@ func (r *Runner) actAndVerify(ctx context.Context, res *Resolution, plan Plan, i
 		actErr = r.deps.Actuator.RightClick(ctx, cx, cy)
 		payload = map[string]interface{}{"action": "mouseClickRight", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}}
 	case "act.scroll":
-		actErr = r.deps.Actuator.Scroll(ctx, cx, cy, -3)
-		payload = map[string]interface{}{"action": "scrollSmooth", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}, "duration": -3}
+		amount := -3
+		if dir, _ := res.Params["direction"].(string); dir == "up" {
+			amount = 3
+		}
+		actErr = r.deps.Actuator.Scroll(ctx, cx, cy, amount)
+		payload = map[string]interface{}{"action": "scrollSmooth", "actionSequenceId": 3, "coordinates": map[string]int{"x": cx, "y": cy}, "duration": amount}
 	case "act.drag":
 		gx, gy, tx, ty, derr := r.dragGeometry(res, plan, inst)
 		if derr != nil {

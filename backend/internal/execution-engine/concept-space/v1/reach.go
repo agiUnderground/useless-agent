@@ -285,6 +285,15 @@ func (r *Runner) fillCommand(res *Resolution, cmd string) (string, error) {
 		if strings.ContainsAny(name, "\"'`$;&|<>") {
 			return "", fmt.Errorf("not a usable name: %q", name)
 		}
+		// If a target directory path was specified (e.g. "create dir foo in /tmp"),
+		// join path and name so mkdir/touch creates it in the requested place.
+		if p, _ := res.Params["path"].(string); p != "" && (res.ActionID == "act.create") {
+			name = filepath.Join(expandPath(p), name)
+		}
+		// Quote names containing spaces safely for sh -c.
+		if strings.ContainsAny(name, " \t") {
+			name = "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
+		}
 		cmd = strings.ReplaceAll(cmd, "{name}", name)
 	}
 	if value, ok := res.Params["value"].(string); ok && value != "" {

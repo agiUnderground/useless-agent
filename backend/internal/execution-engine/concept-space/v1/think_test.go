@@ -3,6 +3,8 @@ package conceptspace
 import (
 	"context"
 	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -171,4 +173,93 @@ func TestConceptMemoryAndWorldTimeline(t *testing.T) {
 	if !foundCausalMove {
 		t.Fatalf("expected causally-linked move event (causeSeq=%d), got %+v", actSeq, snap.Timeline)
 	}
+}
+
+func TestCoreWorkflows(t *testing.T) {
+	// 1. Launching an uninstalled app fails fast with a clear message and no UI clicks.
+	t.Run("uninstalled_app", func(t *testing.T) {
+		s := newTestSpace(t)
+		rep := &fakeReporter{}
+		act := &fakeActuator{}
+		t0 := time.Now()
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "uninst", Request: "launch definitelynotinstalledxyz999", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: func(ctx context.Context) (image.Image, error) { return newSynthScreen(1920, 1080).img, nil }, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond})
+		_ = r.Run(context.Background())
+		if !strings.Contains(rep.detail, "not installed") {
+			t.Fatalf("expected 'not installed' refusal, got status=%q detail=%q", rep.status, rep.detail)
+		}
+		if len(act.clicks)+len(act.keys)+len(act.commands) != 0 {
+			t.Fatalf("should not act for uninstalled app: %+v", act)
+		}
+		if time.Since(t0) > 2*time.Second {
+			t.Fatalf("uninstalled app check took too long: %s", time.Since(t0))
+		}
+	})
+
+	// 2. Close N windows closes exactly N out of 3 windows.
+	t.Run("close_n_windows", func(t *testing.T) {
+		s := newTestSpace(t)
+		w1, w2, w3 := Rect{50, 80, 550, 480}, Rect{650, 80, 1150, 480}, Rect{1250, 80, 1750, 480}
+		f0 := newSynthScreen(1920, 1080).withPanel().withWindow(w1).withWindow(w2).withWindow(w3).img
+		f1 := newSynthScreen(1920, 1080).withPanel().withWindow(w2).withWindow(w3).img
+		f2 := newSynthScreen(1920, 1080).withPanel().withWindow(w3).img
+		src := &frameSource{frames: []image.Image{f0, f1, f1, f2, f2}}
+		act := &fakeActuator{advance: src.advance}
+		rep := &fakeReporter{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "close-2", Request: "close 2 windows", Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: src.capture, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, RetryDelay: time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" {
+			t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+		}
+		if !strings.Contains(rep.detail, "closed 2 window") {
+			t.Fatalf("expected 2 windows closed, got %q", rep.detail)
+		}
+	})
+
+	// 3. Find file in filesystem finds it locally and caches in ConceptMemory.
+	t.Run("find_in_filesystem", func(t *testing.T) {
+		s := newTestSpace(t)
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "nested")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(sub, "target_needle.txt")
+		if err := os.WriteFile(target, []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rep := &fakeReporter{}
+		act := &fakeActuator{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "find-fs", Request: "find target_needle.txt in " + dir, Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: func(ctx context.Context) (image.Image, error) { return newSynthScreen(1920, 1080).img, nil }, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond})
+		_ = r.Run(context.Background())
+		if rep.status != "completed" || !strings.Contains(rep.detail, "target_needle.txt") {
+			t.Fatalf("status=%q detail=%q", rep.status, rep.detail)
+		}
+		if f, ok := s.Memory().GetFact("last.found"); !ok || !strings.Contains(strings.Join(f.Value.([]string), ","), target) {
+			t.Fatalf("last.found not cached in memory: %+v", f)
+		}
+	})
+
+	// 4. Create dir with name and path runs mkdir with exact case-preserving path.
+	t.Run("create_dir_with_name_and_path", func(t *testing.T) {
+		s := newTestSpace(t)
+		dir := t.TempDir()
+		rep := &fakeReporter{}
+		act := &fakeActuator{}
+		r := NewRunner(RunnerDeps{Space: s, TaskID: "mk-named", Request: "create dir with name My_Test_Dir in " + dir, Reporter: rep, Actuator: act, NoSentinel: true,
+			Capture: func(ctx context.Context) (image.Image, error) { return newSynthScreen(1920, 1080).img, nil }, PollBase: time.Millisecond, PollMax: 2 * time.Millisecond, MaxTime: 3 * time.Second})
+		_ = r.Run(context.Background())
+		wantPath := filepath.Join(dir, "My_Test_Dir")
+		found := false
+		for _, c := range act.commands {
+			if strings.Contains(c, "mkdir") && strings.Contains(c, wantPath) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected mkdir for %q, got commands=%v detail=%q", wantPath, act.commands, rep.detail)
+		}
+	})
 }

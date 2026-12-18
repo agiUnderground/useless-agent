@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -158,10 +161,21 @@ func confirmed(request string) bool {
 // each is gone. "Everything" on a desktop means the windows, never the
 // desktop itself.
 func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, others bool) error {
+	return r.closeWindows(ctx, res, 0, minimize, others)
+}
+
+// closeWindows closes up to count windows (0 = all windows and menus) on
+// screen, confirming each is gone. When a window's close button is not found
+// visually, it focuses that specific window's header and sends Alt+F4.
+func (r *Runner) closeWindows(ctx context.Context, res *Resolution, count int, minimize bool, others bool) error {
 	deadline := time.Now().Add(r.deps.MaxTime)
 	screen := obsRectSize(r)
 	var report []string
+	closed := 0
 	for round := 0; round < 3 && time.Now().Before(deadline); round++ {
+		if count > 0 && closed >= count {
+			break
+		}
 		obs := r.observe(ctx, true)
 		if obs == nil && ctx.Err() != nil {
 			return r.cancel(ctx)
@@ -186,10 +200,12 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 					targets = append(targets, w)
 				}
 			}
-			for _, cid := range []string{CMenu, "desktop.dialog"} {
-				for _, m := range r.s.NewEvaluator(obs).Evaluate(ctx, cid, 24) {
-					if m.Identified {
-						targets = append(targets, m)
+			if count == 0 {
+				for _, cid := range []string{CMenu, "desktop.dialog"} {
+					for _, m := range r.s.NewEvaluator(obs).Evaluate(ctx, cid, 24) {
+						if m.Identified {
+							targets = append(targets, m)
+						}
 					}
 				}
 			}
@@ -213,12 +229,11 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 		}
 		targets = uniq
 		r.recogRef = obs // each thing's controls are looked for on the frame it was found on
-		// The frontmost (largest, most recent) first.
 		for _, t := range targets {
 			if ctx.Err() != nil {
 				return r.cancel(ctx)
 			}
-			if time.Now().After(deadline) {
+			if time.Now().After(deadline) || (count > 0 && closed >= count) {
 				break
 			}
 			goal := "act.close"
@@ -231,24 +246,63 @@ func (r *Runner) closeAll(ctx context.Context, res *Resolution, minimize bool, o
 				// Keys go to whatever has focus: with several things open, a
 				// key meant for one closes another — or, with nothing focused,
 				// reaches the session itself (Alt+F4 on a bare desktop asks to
-				// log out). Only each thing's own controls are used here.
+				// log out). Only each thing's own controls are used here first.
 				if way.Primitive == "act.key" {
 					continue
 				}
 				r.plan = way
 				ok, att := r.actAndVerify(ctx, &Resolution{ConceptID: t.ConceptID, ConceptName: t.ConceptName, ActionID: goal, ActionName: shortName(goal), ActOn: t.ConceptID, Params: map[string]any{}}, way, t, 0)
 				if ok {
+					closed++
 					report = append(report, fmt.Sprintf("%s at (%d,%d) %sd", t.ConceptName, t.Rect.X0, t.Rect.Y0, strings.TrimPrefix(goal, "act.")))
 					done = true
 					break
 				}
 				_ = att
 			}
+			// Fallback for a headerless/CSD window whose close button wasn't found:
+			// click inside the window's top bar to focus it, then send Alt+F4.
+			if !done && !minimize && t.ConceptID == CWindow && r.deps.Actuator != nil {
+				fx := t.Rect.X0 + max(20, t.Rect.W()/3)
+				fy := t.Rect.Y0 + min(14, max(4, t.Rect.H()/10))
+				_ = r.deps.Actuator.Click(ctx, fx, fy)
+				sleepCtx(ctx, 120*time.Millisecond)
+				keyWay := Plan{Goal: goal, Primitive: "act.key", Params: map[string]any{"key": "alt+f4"}, P: 0.5, Scope: CWindow}
+				r.plan = keyWay
+				ok, _ := r.actAndVerify(ctx, &Resolution{ConceptID: t.ConceptID, ConceptName: t.ConceptName, ActionID: goal, ActionName: shortName(goal), ActOn: t.ConceptID, Params: map[string]any{}}, keyWay, t, 0)
+				if ok {
+					closed++
+					report = append(report, fmt.Sprintf("%s at (%d,%d) closed via focus+Alt+F4", t.ConceptName, t.Rect.X0, t.Rect.Y0))
+					done = true
+				}
+			}
 			if !done {
 				report = append(report, fmt.Sprintf("%s at (%d,%d) could not be closed", t.ConceptName, t.Rect.X0, t.Rect.Y0))
 			}
 		}
 		_ = screen
+	}
+	if count > 0 {
+		if closed >= count {
+			return r.finish("completed", fmt.Sprintf("%s: closed %d window(s) (%s)", epRequest(r), closed, strings.Join(report, "; ")))
+		}
+		// Check if any windows still remain; if none remain, we closed every open window.
+		if obs := r.observe(ctx, true); obs != nil {
+			left := 0
+			ev := r.s.NewEvaluator(obs)
+			for _, w := range ev.Evaluate(ctx, CWindow, 24) {
+				if w.Identified && !r.looksLikeMenu(ev, w.Rect) && !r.coveredByPanel(obs, w.Rect) {
+					left++
+				}
+			}
+			if left == 0 {
+				if closed == 0 {
+					return r.finish("completed", fmt.Sprintf("%s: no windows were open", epRequest(r)))
+				}
+				return r.finish("completed", fmt.Sprintf("%s: closed %d window(s) (no more windows were open)", epRequest(r), closed))
+			}
+			return r.fail(ctx, fmt.Sprintf("did not succeed: closed %d of %d requested window(s), %d still open (%s)", closed, count, left, strings.Join(report, "; ")))
+		}
 	}
 	// Look once more: nothing identified as a window or menu should remain.
 	if obs := r.observe(ctx, true); obs != nil {
@@ -318,11 +372,12 @@ func pickTool(candidates []string) string {
 // whatever it proposes is verified like any other way; critical actions
 // are never taken on its word.
 func (r *Runner) askOutside(ctx context.Context, res *Resolution, actOn string) {
-	if r.deps.LLM == nil {
+	if r.deps.LLM == nil || !r.s.LLMAllowed() {
 		return
 	}
 	client, model, err := r.deps.LLM.Client(r.deps.Provider, r.deps.Model)
 	if err != nil || client == nil {
+		r.s.RecordLLMFailure(err)
 		return
 	}
 	r.ep.LLMRequests++
@@ -351,9 +406,12 @@ Only ways made of the primitives; params only those shown; at most 4 ways; p is 
 		{Role: llm.RoleSystem, Content: "You answer with JSON only."},
 		{Role: llm.RoleUser, Content: prompt},
 	}, JSONMode: true, MaxTokens: 600, ThinkingLevel: r.deps.Thinking}
-	resp, err := client.CreateChatCompletion(ctx, req)
+	llmCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	resp, err := client.CreateChatCompletion(llmCtx, req)
 	if err != nil || resp == nil || len(resp.Choices) == 0 {
-		r.event("ask", res.ConceptID, "llm", fmt.Sprintf("asking outside failed: %v", err))
+		r.s.RecordLLMFailure(err)
+		r.event("ask", res.ConceptID, "llm", fmt.Sprintf("asking outside failed (continuing locally): %v", err))
 		return
 	}
 	content := resp.Choices[0].Message.Content
@@ -420,4 +478,270 @@ Only ways made of the primitives; params only those shown; at most 4 ways; p is 
 		added++
 	}
 	r.event("ask", res.ConceptID, "llm", fmt.Sprintf("asked outside about %s: %d concept(s) and way(s) added, to be verified", res.ActionName, added))
+}
+
+// expandPath resolves ~ and standard prefixes to an absolute path.
+func expandPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			return h
+		}
+		return "/"
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			if p == "~" {
+				return h
+			}
+			return filepath.Join(h, p[2:])
+		}
+	}
+	return p
+}
+
+// findInstalledApp probes the local machine (PATH + standard XDG .desktop
+// entries) for a program by name. Returns the executable command and true if
+// installed; otherwise ("", false). Zero LLM calls.
+func findInstalledApp(name string) (string, bool) {
+	raw := strings.TrimSpace(name)
+	if raw == "" {
+		return "", false
+	}
+	low := strings.ToLower(raw)
+	candidates := []string{raw, low, strings.ReplaceAll(low, " ", "-"), strings.ReplaceAll(low, " ", "")}
+	for _, c := range uniqStrings(candidates) {
+		if c == "" || strings.ContainsAny(c, "/ \t\n;&|$`") {
+			continue
+		}
+		if _, err := exec.LookPath(c); err == nil {
+			return c, true
+		}
+	}
+	// Scan XDG desktop entry directories.
+	dirs := []string{"/usr/share/applications", "/usr/local/share/applications"}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		dirs = append(dirs, filepath.Join(h, ".local/share/applications"))
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".desktop") {
+				continue
+			}
+			base := strings.ToLower(strings.TrimSuffix(e.Name(), ".desktop"))
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			var entryName, execLine string
+			inMain := false
+			for _, line := range strings.Split(string(data), "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "[") {
+					inMain = line == "[Desktop Entry]"
+					continue
+				}
+				if !inMain {
+					continue
+				}
+				if strings.HasPrefix(line, "Name=") && entryName == "" {
+					entryName = strings.TrimSpace(strings.TrimPrefix(line, "Name="))
+				} else if strings.HasPrefix(line, "Exec=") && execLine == "" {
+					execLine = strings.TrimSpace(strings.TrimPrefix(line, "Exec="))
+				}
+			}
+			if execLine == "" {
+				continue
+			}
+			if base == low || strings.ToLower(entryName) == low || strings.HasSuffix(base, "."+low) {
+				// Strip %u/%f/%F field codes and verify binary exists.
+				fields := strings.Fields(execLine)
+				var clean []string
+				for _, f := range fields {
+					if strings.HasPrefix(f, "%") {
+						continue
+					}
+					clean = append(clean, f)
+				}
+				if len(clean) == 0 {
+					continue
+				}
+				bin := strings.Trim(clean[0], `"'`)
+				if _, err := exec.LookPath(bin); err == nil {
+					return strings.Join(clean, " "), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// handleUnknownProgram handles requests to launch/open a program that is not
+// a known concept in the graph: probes locally whether it is installed,
+// launches it if found, or fails immediately with a clear explanation if not.
+func (r *Runner) handleUnknownProgram(ctx context.Context, res *Resolution) error {
+	name, _ := res.Params["name"].(string)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	factKey := "installed:" + strings.ToLower(name)
+	var cmd string
+	var installed bool
+	if f, ok := r.s.Memory().GetFact(factKey); ok {
+		if s, ok := f.Value.(string); ok && s != "" {
+			cmd, installed = s, true
+		} else if b, ok := f.Value.(bool); ok && !b {
+			installed = false
+		}
+	} else {
+		cmd, installed = findInstalledApp(name)
+		if installed {
+			r.s.Memory().SetFact(factKey, "program", cmd, 1.0, "probe", 2*time.Minute)
+		} else {
+			r.s.Memory().SetFact(factKey, "program", false, 1.0, "probe", 2*time.Minute)
+		}
+	}
+	if !installed {
+		msg := fmt.Sprintf("%q is not installed on this computer (checked PATH and desktop applications)", name)
+		r.event("judge", "program", "env.installed", msg)
+		return r.fail(ctx, msg)
+	}
+	r.event("plan", "program", "env.installed", fmt.Sprintf("found %q installed (%s): launching", name, cmd))
+	if r.deps.Actuator == nil {
+		return r.fail(ctx, fmt.Sprintf("found %q (%s) but no actuator is available", name, cmd))
+	}
+	r.before = r.windowsBefore()
+	r.s.Memory().RecordAction("program", name, "launch "+cmd)
+	if err := r.deps.Actuator.Run(ctx, cmd); err != nil {
+		return r.fail(ctx, fmt.Sprintf("could not launch %q (%s): %v", name, cmd, err))
+	}
+	// Confirm a new window appears (best-effort short wait).
+	exp := &ExpectationState{ConceptID: CWindow, ConceptName: name + " window", MinMs: 250, MaxMs: 4000}
+	r.ep.Expectations = []*ExpectationState{exp}
+	if r.verify(ctx, res, []*ExpectationState{exp}, &Instance{ConceptID: "program", ConceptName: name}, time.Now()) {
+		r.s.Memory().SetFact("last.opened", "program", name, 0.95, "action", 0)
+		return r.finish("completed", fmt.Sprintf("launched %s (%s)", name, cmd))
+	}
+	return r.finish("completed", fmt.Sprintf("started %s (%s)", name, cmd))
+}
+
+// anyCommandInstalled reports whether at least one candidate command for a
+// known program concept exists on this computer (or matches a .desktop entry).
+func (r *Runner) anyCommandInstalled(conceptID string) bool {
+	cmds := r.commandsFor(&Resolution{ConceptID: conceptID, ActOn: conceptID, ActionID: "act.open"}, Plan{Command: true})
+	for _, c := range cmds {
+		fields := strings.Fields(c)
+		if len(fields) > 0 && toolAvailable(fields[0]) {
+			return true
+		}
+	}
+	if c, ok := r.s.graph.Get(conceptID); ok {
+		if _, found := findInstalledApp(c.Name); found {
+			return true
+		}
+		for _, a := range c.Aliases {
+			if _, found := findInstalledApp(a); found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// findInFilesystem performs a fast, bounded local filesystem search without
+// invoking an LLM or hanging on virtual filesystems.
+func (r *Runner) findInFilesystem(ctx context.Context, res *Resolution) error {
+	query, _ := res.Params["query"].(string)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return r.fail(ctx, "no file or pattern name was given to search for")
+	}
+	rawPath, _ := res.Params["path"].(string)
+	root := expandPath(rawPath)
+	r.event("plan", res.ConceptID, "env.fs-find", fmt.Sprintf("searching for %q under %s", query, root))
+	r.subtask(2, fmt.Sprintf("Search %s for %q", root, query), true, nil)
+
+	searchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	lowQuery := strings.ToLower(query)
+	isGlob := strings.ContainsAny(query, "*?[")
+	skipDirs := map[string]bool{
+		"/proc": true, "/sys": true, "/dev": true, "/run": true, "/snap": true,
+	}
+	skipNames := map[string]bool{
+		".git": true, "node_modules": true, ".cache": true, "__pycache__": true,
+	}
+	rootDepth := strings.Count(filepath.Clean(root), string(os.PathSeparator))
+	maxDepth := 8
+	if root == "/" {
+		maxDepth = 6
+	}
+	const maxMatches = 20
+	var matches []string
+
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if searchCtx.Err() != nil {
+			return fs.SkipAll
+		}
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && (skipDirs[p] || skipNames[d.Name()]) {
+				return fs.SkipDir
+			}
+			depth := strings.Count(filepath.Clean(p), string(os.PathSeparator)) - rootDepth
+			if depth > maxDepth {
+				return fs.SkipDir
+			}
+		}
+		if p == root {
+			return nil
+		}
+		name := d.Name()
+		matched := false
+		if isGlob {
+			if ok, _ := filepath.Match(lowQuery, strings.ToLower(name)); ok {
+				matched = true
+			}
+		} else if strings.Contains(strings.ToLower(name), lowQuery) {
+			matched = true
+		}
+		if matched {
+			matches = append(matches, p)
+			if len(matches) >= maxMatches {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+
+	durMs := time.Since(t0).Milliseconds()
+	r.s.Memory().SetFact("last.found.query", res.ConceptID, query, 1.0, "probe", 5*time.Minute)
+	r.s.Memory().SetFact("last.found", res.ConceptID, matches, 1.0, "probe", 5*time.Minute)
+	if len(matches) == 0 {
+		msg := fmt.Sprintf("no files matching %q found in %s (%dms)", query, root, durMs)
+		r.event("met", res.ConceptID, "env.fs-find", msg, 0, 5000, durMs)
+		r.s.Memory().RecordEvent("goal-met", res.ConceptID, res.ConceptName, msg, durMs)
+		return r.finish("completed", msg)
+	}
+	shown := matches
+	more := ""
+	if len(shown) > 5 {
+		more = fmt.Sprintf(" (+%d more)", len(shown)-5)
+		shown = shown[:5]
+	}
+	msg := fmt.Sprintf("found %d match(es) for %q in %s (%dms): %s%s", len(matches), query, root, durMs, strings.Join(shown, ", "), more)
+	r.event("met", res.ConceptID, "env.fs-find", msg, 0, 5000, durMs)
+	r.s.Memory().RecordEvent("goal-met", res.ConceptID, res.ConceptName, msg, durMs)
+	return r.finish("completed", msg)
 }
